@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { md3 } from '@/components/ui/MD3Theme';
 
@@ -34,6 +34,40 @@ const ACTIVITY_TYPES = [
 ];
 
 const WORKOUT_CATEGORIES = ['Все', 'Мои тренировки', 'Сохраненные', 'Силовые', 'Кардио', 'Пилатес', 'Йога'];
+
+function useAnimatedNumber(target: number, duration = 650) {
+  const [value, setValue] = useState(0);
+  const currentRef = useRef(0);
+
+  useEffect(() => {
+    const start = performance.now();
+    const initial = currentRef.current;
+    const diff = target - initial;
+
+    if (diff === 0) return;
+
+    let frameId: number;
+
+    const tick = (now: number) => {
+      const elapsed = now - start;
+      const progress = Math.min(1, elapsed / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const nextValue = Math.round(initial + diff * eased);
+
+      currentRef.current = nextValue;
+      setValue(nextValue);
+
+      if (progress < 1) {
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    frameId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frameId);
+  }, [target, duration]);
+
+  return value;
+}
 
 export default function WorkoutsPage() {
   const [userId, setUserId] = useState<string | null>(null);
@@ -185,6 +219,7 @@ export default function WorkoutsPage() {
 
   const totalCaloriesBurned = workoutLogs.reduce((sum, item) => sum + item.calories_burned, 0);
   const burnPercent = Math.min(100, Math.round((totalCaloriesBurned / calorieBurnTarget) * 100));
+  const animatedBurnPercent = useAnimatedNumber(burnPercent, 700);
 
   const filteredWorkouts = workouts.filter((w) => {
     if (selectedCategory === 'Все') return true;
@@ -299,7 +334,8 @@ export default function WorkoutsPage() {
       {/* 1. ДНЕВНИК АКТИВНОСТИ */}
       {activeTab === 'tracker' && (
         <div
-          className="embody-workouts-grid embody-bento-grid"
+          key="tracker"
+          className="embody-workouts-grid embody-bento-grid embody-anim-tab"
           style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: '1.5rem' }}
         >
           {/* ЛЕВАЯ КОЛОНКА: КРУГ + ЦЕЛЬ */}
@@ -360,7 +396,7 @@ export default function WorkoutsPage() {
                 width: '185px',
                 height: '185px',
                 borderRadius: '50%',
-                background: `conic-gradient(${md3.primary} ${burnPercent * 3.6}deg, ${md3.surfaceVariant} 0deg)`,
+                background: `conic-gradient(${md3.primary} ${animatedBurnPercent * 3.6}deg, ${md3.surfaceVariant} 0deg)`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -379,7 +415,7 @@ export default function WorkoutsPage() {
                   boxShadow: 'inset 0 4px 10px rgba(0,0,0,0.05)',
                 }}>
                   <span style={{ fontSize: '2.3rem', fontWeight: 800, color: md3.textMain }}>
-                    {burnPercent}%
+                    {animatedBurnPercent}%
                   </span>
                   <span style={{ fontSize: '0.85rem', color: md3.textMuted, fontWeight: 500 }}>выполнено</span>
                 </div>
@@ -562,7 +598,7 @@ export default function WorkoutsPage() {
 
       {/* 2. КАТАЛОГ ТРЕНИРОВОК */}
       {activeTab === 'catalog' && (
-        <div className="embody-workouts-card" style={cardStyle}>
+        <div key="catalog" className="embody-workouts-card embody-anim-tab" style={cardStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
             <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.35rem', fontWeight: 700 }}>
               📚 Каталог тренировок

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/lib/supabase';
 import { md3 } from '@/components/ui/MD3Theme';
 
@@ -18,6 +18,40 @@ interface LatestMeasurement {
 }
 
 const WATER_GOAL_ML = 2500;
+
+function useAnimatedNumber(target: number, duration = 650) {
+  const [value, setValue] = useState(0);
+  const currentRef = useRef(0);
+
+  useEffect(() => {
+    const start = performance.now();
+    const initial = currentRef.current;
+    const diff = target - initial;
+
+    if (diff === 0) return;
+
+    let frameId: number;
+
+    const tick = (now: number) => {
+      const elapsed = now - start;
+      const progress = Math.min(1, elapsed / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const nextValue = Math.round(initial + diff * eased);
+
+      currentRef.current = nextValue;
+      setValue(nextValue);
+
+      if (progress < 1) {
+        frameId = requestAnimationFrame(tick);
+      }
+    };
+
+    frameId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frameId);
+  }, [target, duration]);
+
+  return value;
+}
 
 export default function DashboardPage() {
   const [userId, setUserId] = useState<string | null>(null);
@@ -103,6 +137,10 @@ export default function DashboardPage() {
   const filledWaterBars = Math.round((waterPercent / 100) * 5);
   const waterLiters = (waterConsumedMl / 1000).toFixed(1).replace('.', ',');
   const waterGoalLiters = (WATER_GOAL_ML / 1000).toFixed(1).replace('.', ',');
+
+  const animatedCaloriePercent = useAnimatedNumber(caloriePercent, 700);
+  const animatedLeanMassPercent = useAnimatedNumber(leanMassPercent, 700);
+  const animatedWaterPercent = useAnimatedNumber(waterPercent, 650);
 
   const bentoCard: React.CSSProperties = {
     background: md3.surface,
@@ -216,7 +254,7 @@ export default function DashboardPage() {
               className="embody-calorie-ring"
               style={{
                 borderRadius: '50%',
-                background: `conic-gradient(${md3.primary} ${caloriePercent * 3.6}deg, ${md3.surfaceVariant} 0deg)`,
+                background: `conic-gradient(${md3.primary} ${animatedCaloriePercent * 3.6}deg, ${md3.surfaceVariant} 0deg)`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -236,7 +274,9 @@ export default function DashboardPage() {
                   boxShadow: 'inset 0 4px 10px rgba(0,0,0,0.05)',
                 }}
               >
-                <span style={{ fontSize: '2.2rem', fontWeight: '800', color: md3.textMain }}>{caloriePercent}%</span>
+                <span style={{ fontSize: '2.2rem', fontWeight: '800', color: md3.textMain }}>
+                  {animatedCaloriePercent}%
+                </span>
                 <span style={{ fontSize: '0.85rem', color: md3.textMuted, fontWeight: 500 }}>выполнено</span>
               </div>
             </div>
@@ -264,7 +304,7 @@ export default function DashboardPage() {
                 width: '160px',
                 height: '160px',
                 borderRadius: '50%',
-                background: `conic-gradient(${md3.primary} ${leanMassPercent * 3.6}deg, #d97706 0deg)`,
+                background: `conic-gradient(${md3.primary} ${animatedLeanMassPercent * 3.6}deg, #d97706 0deg)`,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -400,19 +440,25 @@ export default function DashboardPage() {
           </div>
 
           <div style={{ marginTop: '1.25rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: '1.4rem', fontWeight: 800, color: '#2563eb' }}>{waterPercent}%</span>
-            <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
-              {[1, 2, 3, 4, 5].map((i) => (
-                <div
-                  key={i}
-                  style={{
-                    width: '14px',
-                    height: '36px',
-                    borderRadius: '6px',
-                    background: i <= filledWaterBars ? '#3b82f6' : md3.surfaceVariant,
-                  }}
-                />
-              ))}
+            <span style={{ fontSize: '1.4rem', fontWeight: 800, color: '#2563eb' }}>{animatedWaterPercent}%</span>
+            <div style={{ display: 'flex', gap: '6px', flexShrink: 0, alignItems: 'flex-end', height: '36px' }}>
+              {[1, 2, 3, 4, 5].map((i) => {
+                const active = i <= filledWaterBars;
+                return (
+                  <div
+                    key={i}
+                    style={{
+                      width: '14px',
+                      height: '36px',
+                      borderRadius: '6px',
+                      background: active ? '#3b82f6' : md3.surfaceVariant,
+                      transform: active ? 'scaleY(1)' : 'scaleY(0.75)',
+                      transformOrigin: 'bottom',
+                      transition: `background-color 0.35s ease ${i * 0.05}s, transform 0.35s cubic-bezier(0.2, 0, 0, 1) ${i * 0.05}s`,
+                    }}
+                  />
+                );
+              })}
             </div>
           </div>
         </div>

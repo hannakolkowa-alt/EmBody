@@ -163,25 +163,6 @@ export default function DashboardPage() {
             </span>
           </p>
         </div>
-
-        <div style={{ display: 'flex', gap: '0.8rem' }}>
-          <div
-            style={{
-              background: md3.surface,
-              padding: '0.75rem 1.1rem',
-              borderRadius: '16px',
-              border: `1px solid ${md3.border}`,
-              fontWeight: 600,
-              color: md3.textMain,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '0.5rem',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <span>🔥</span> 5 дней подряд
-          </div>
-        </div>
       </div>
 
       {/* BENTO GRID */}
@@ -262,7 +243,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* 2. СОСТАВ ТЕЛА (в центре круговой диаграммы — вес пользователя) */}
+        {/* 2. СОСТАВ ТЕЛА */}
         <div className="embody-span-4" style={bentoCard}>
           <h3 style={{ margin: '0 0 1rem 0', color: md3.textMain, fontSize: '1.2rem', fontWeight: 700 }}>
             ⚖️ Состав тела
@@ -407,7 +388,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* 4. ВОДНЫЙ БАЛАНС (без блока активности) */}
+        {/* 4. ВОДНЫЙ БАЛАНС */}
         <div className="embody-span-6" style={bentoCard}>
           <div>
             <h4 style={{ margin: '0 0 0.4rem 0', fontSize: '1.2rem', color: md3.textMain, fontWeight: 700 }}>

@@ -46,56 +46,45 @@ a {
   }
 }
 
-
-/*адаптация под мобилку*/
-
+/* Мобильная адаптация EmBody */
 .embody-mobile-nav {
   display: none;
 }
 
-@media (max-width: 768px) {
-  .embody-sidebar {
-    display: none !important;
-  }
+.embody-dashboard-wrapper {
+  padding: 2rem 3rem;
+}
 
-  .embody-mobile-nav {
-    display: flex;
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 50;
-    align-items: center;
-    justify-content: space-around;
-    padding: 0.45rem 0.4rem calc(0.45rem + env(safe-area-inset-bottom));
-    background: #f4f6f0;
-    border-top: 1px solid rgba(56, 102, 65, 0.14);
-    box-sizing: border-box;
-  }
+.embody-bento-grid {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 1.5rem;
+}
 
-  .embody-mobile-link {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 0.15rem;
-    min-width: 0;
-    flex: 1;
-    padding: 0.35rem 0.25rem;
-    border-radius: 14px;
-    text-decoration: none;
-    font-size: 0.68rem;
-    font-weight: 700;
-    line-height: 1.15;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+.embody-span-8 {
+  grid-column: span 8;
+}
 
-  main,
-  [data-embody-content] {
-    padding-bottom: calc(5rem + env(safe-area-inset-bottom)) !important;
-  }
+.embody-span-4 {
+  grid-column: span 4;
+}
+
+.embody-span-6 {
+  grid-column: span 6;
+}
+
+.embody-span-12 {
+  grid-column: span 12;
+}
+
+.embody-calorie-ring {
+  width: 220px;
+  height: 220px;
+}
+
+.embody-calorie-ring-inner {
+  width: 190px;
+  height: 190px;
 }
 
 @media (max-width: 768px) {
@@ -137,40 +126,36 @@ a {
     text-overflow: ellipsis;
   }
 
-  main,
-  [data-embody-content] {
+  .embody-dashboard-main {
     margin-left: 0 !important;
-    padding-left: 1rem !important;
-    padding-right: 1rem !important;
-    padding-bottom: calc(5rem + env(safe-area-inset-bottom)) !important;
-    max-width: 100vw !important;
-    box-sizing: border-box !important;
+    width: 100% !important;
+    padding: 1rem 1rem calc(5.5rem + env(safe-area-inset-bottom)) !important;
   }
 
-  main > div,
-  [data-embody-content] > div,
-  main section > div {
-    max-width: 100% !important;
+  .embody-dashboard-wrapper {
+    padding: 0.5rem 0 0 !important;
+    min-height: auto !important;
   }
 
-  /* Складываем 2-колоночные гриды и флекс-ряды карточек друг под друга на мобилке */
-  main [style*="grid-template-columns"],
-  [data-embody-content] [style*="grid-template-columns"] {
+  .embody-bento-grid {
     grid-template-columns: 1fr !important;
+    gap: 1rem !important;
   }
 
-  main [style*="display: flex"],
-  [data-embody-content] [style*="display: flex"] {
-    flex-wrap: wrap !important;
-    max-width: 100% !important;
+  .embody-span-8,
+  .embody-span-4,
+  .embody-span-6,
+  .embody-span-12 {
+    grid-column: span 1 !important;
   }
 
-  /* Чтобы карточки и поля ввода не вылезали вправо */
-  main input,
-  main select,
-  main textarea,
-  main button {
-    max-width: 100% !important;
-    box-sizing: border-box !important;
+  .embody-calorie-ring {
+    width: 170px !important;
+    height: 170px !important;
+  }
+
+  .embody-calorie-ring-inner {
+    width: 144px !important;
+    height: 144px !important;
   }
 }

@@ -7,14 +7,14 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   return (
-    // Убрали display: 'flex', оставили обычный блочный контейнер
     <div style={{ minHeight: '100vh', background: md3.bg, width: '100%' }}>
       <Sidebar />
-      <main 
-        style={{ 
-          marginLeft: '260px', // Отступ под ширину Sidebar
-          width: 'calc(100% - 260px)', // Занимает ВСЮ оставшуюся ширину
-          padding: '2.5rem', 
+      <main
+        className="embody-dashboard-main"
+        style={{
+          marginLeft: '260px',
+          width: 'calc(100% - 260px)',
+          padding: '2.5rem',
           boxSizing: 'border-box',
           minHeight: '100vh',
         }}

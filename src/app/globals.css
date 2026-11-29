@@ -289,4 +289,131 @@ a {
   .embody-profile-avatar-col {
     order: -1;
   }
+
+  /*анимации*/
+  /* === EMBody MD3 АНИМАЦИИ === */
+@keyframes embodyPageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes embodyCardPop {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes embodyModalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes embodyBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Плавный вход всей страницы при загрузке / переходе между разделами */
+main {
+  animation: embodyPageEnter 0.38s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.embody-anim-tab {
+  animation: embodyCardPop 0.34s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+/* Каскадное появление карточек в сетке */
+.embody-bento-grid > * {
+  animation: embodyCardPop 0.42s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.embody-bento-grid > *:nth-child(1) { animation-delay: 0.04s; }
+.embody-bento-grid > *:nth-child(2) { animation-delay: 0.09s; }
+.embody-bento-grid > *:nth-child(3) { animation-delay: 0.14s; }
+.embody-bento-grid > *:nth-child(4) { animation-delay: 0.19s; }
+.embody-bento-grid > *:nth-child(5) { animation-delay: 0.24s; }
+.embody-bento-grid > *:nth-child(6) { animation-delay: 0.29s; }
+
+/* Плавные переходы полос прогресса (БЖУ и др.) */
+.embody-bento-grid [style*="border-radius: 6px"][style*="height: 100%"] {
+  transition: width 0.6s cubic-bezier(0.2, 0, 0, 1), background-color 0.3s ease;
+}
+
+/* Тактильный отклик кнопок */
+button:not(:disabled) {
+  transition: transform 0.16s cubic-bezier(0.2, 0, 0, 1),
+              background-color 0.2s ease,
+              box-shadow 0.2s ease,
+              opacity 0.2s ease;
+}
+
+button:not(:disabled):active {
+  transform: scale(0.965);
+}
+
+/* Плавный фокус на полях ввода */
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus,
+textarea:focus {
+  border-color: #386641 !important;
+  box-shadow: 0 0 0 3px rgba(56, 102, 65, 0.14);
+}
+
+/* Приподнимание карточек при наведении на десктопе */
+@media (hover: hover) {
+  .embody-bento-grid > div[style*="border-radius: 28px"]:hover,
+  .embody-workouts-card:hover,
+  .embody-profile-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 18px 42px rgba(56, 102, 65, 0.09);
+    transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.25s cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+/* Анимация модальных окон */
+div[style*="position: fixed"][style*="z-index: 50"],
+div[style*="position: fixed"][style*="z-index: 60"] {
+  animation: embodyBackdropIn 0.22s ease-out both;
+}
+
+div[style*="position: fixed"][style*="z-index: 50"] > div,
+div[style*="position: fixed"][style*="z-index: 60"] > div {
+  animation: embodyModalIn 0.3s cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+/* Отключение анимаций, если у пользователя включено уменьшение движения */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 }

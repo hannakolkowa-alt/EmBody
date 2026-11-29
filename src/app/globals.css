@@ -158,4 +158,40 @@ a {
     width: 144px !important;
     height: 144px !important;
   }
+  .embody-nutrition-wrapper {
+    padding: 0.25rem 0 0 !important;
+    border-radius: 24px !important;
+  }
+
+  .embody-nutrition-tabs {
+    width: 100% !important;
+    justify-content: space-between;
+  }
+
+  .embody-nutrition-tabs button {
+    flex: 1;
+    padding: 0.55rem 0.6rem !important;
+    font-size: 0.82rem !important;
+  }
+
+  .embody-nutrition-diary-grid {
+    grid-template-columns: 1fr !important;
+    gap: 1rem !important;
+  }
+
+  .embody-nutrition-ing-row {
+    grid-template-columns: 1fr !important;
+    gap: 0.75rem !important;
+  }
+
+  .embody-nutrition-card {
+    padding: 1.15rem !important;
+    border-radius: 22px !important;
+  }
+
+  .embody-nutrition-modal {
+    padding: 1.4rem !important;
+    max-height: 90vh;
+    overflow-y: auto;
+  }
 }

@@ -9,7 +9,16 @@ export default function ProfileLayout({
   return (
     <div style={{ display: 'flex', minHeight: '100vh', background: md3.bg, margin: 0, padding: 0 }}>
       <Sidebar />
-      <main style={{ marginLeft: '260px', flex: 1, padding: '2.5rem 3rem', boxSizing: 'border-box', minHeight: '100vh' }}>
+      <main
+        className="embody-dashboard-main"
+        style={{
+          marginLeft: '260px',
+          flex: 1,
+          padding: '2.5rem 3rem',
+          boxSizing: 'border-box',
+          minHeight: '100vh',
+        }}
+      >
         {children}
       </main>
     </div>

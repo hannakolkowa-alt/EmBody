@@ -254,4 +254,31 @@ a {
   .embody-workouts-modal-row {
     grid-template-columns: 1fr !important;
   }
+
+
+  .embody-profile-wrapper {
+    padding: 0.25rem 0 0 !important;
+    border-radius: 24px !important;
+  }
+
+  .embody-profile-grid {
+    grid-template-columns: 1fr !important;
+    gap: 1rem !important;
+  }
+
+  .embody-profile-card {
+    padding: 1.15rem !important;
+    border-radius: 22px !important;
+  }
+
+  .embody-profile-measurements-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 0.65rem !important;
+  }
+
+  .embody-profile-modal {
+    padding: 1.4rem !important;
+    max-height: 90vh;
+    overflow-y: auto;
+  }
 }

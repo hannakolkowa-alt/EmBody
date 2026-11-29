@@ -288,7 +288,7 @@ export default function WorkoutsPage() {
               transition: 'all 0.2s',
               background: activeTab === tab.id ? md3.primary : 'transparent',
               color: activeTab === tab.id ? md3.onPrimary : md3.textMuted,
-              whiteSpace: 'nowrap',
+              minWidth: 0,
             }}
           >
             {tab.label}

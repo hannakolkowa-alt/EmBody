@@ -227,12 +227,17 @@ a {
 
   .embody-workouts-tabs {
     width: 100% !important;
+    flex-wrap: wrap !important;
   }
 
   .embody-workouts-tabs button {
-    flex: 1;
-    padding: 0.6rem 0.65rem !important;
-    font-size: 0.82rem !important;
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    padding: 0.65rem 0.5rem !important;
+    font-size: 0.8rem !important;
+    white-space: normal !important;
+    line-height: 1.25 !important;
+    text-align: center;
   }
 
   .embody-workouts-grid {

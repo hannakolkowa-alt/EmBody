@@ -17,6 +17,8 @@ interface LatestMeasurement {
   recorded_at: string;
 }
 
+const WATER_GOAL_ML = 2500;
+
 export default function DashboardPage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
@@ -26,8 +28,8 @@ export default function DashboardPage() {
   const [consumedFats, setConsumedFats] = useState<number>(0);
   const [consumedCarbs, setConsumedCarbs] = useState<number>(0);
 
+  const [waterConsumedMl, setWaterConsumedMl] = useState<number>(0);
   const [latestMeasurement, setLatestMeasurement] = useState<LatestMeasurement | null>(null);
-  const [measurementsHistory, setMeasurementsHistory] = useState<any[]>([]);
 
   useEffect(() => {
     const savedId = localStorage.getItem('embody_user_id');
@@ -47,6 +49,7 @@ export default function DashboardPage() {
     if (userData) setProfile(userData);
 
     const today = new Date().toISOString().split('T')[0];
+
     const { data: logs } = await supabase
       .from('food_logs')
       .select('calories, proteins, fats, carbs')
@@ -66,15 +69,27 @@ export default function DashboardPage() {
       setConsumedCarbs(Math.round(carbs));
     }
 
+    const { data: waterLogs } = await supabase
+      .from('water_logs')
+      .select('amount_ml')
+      .eq('user_id', uid)
+      .gte('logged_at', `${today}T00:00:00`)
+      .lte('logged_at', `${today}T23:59:59`);
+
+    if (waterLogs) {
+      const totalWater = waterLogs.reduce((sum, item) => sum + Number(item.amount_ml || 0), 0);
+      setWaterConsumedMl(totalWater);
+    }
+
     const { data: measurements } = await supabase
       .from('body_measurements')
       .select('*')
       .eq('user_id', uid)
-      .order('recorded_at', { ascending: false });
+      .order('recorded_at', { ascending: false })
+      .limit(1);
 
     if (measurements && measurements.length > 0) {
       setLatestMeasurement(measurements[0]);
-      setMeasurementsHistory(measurements.slice(0, 5));
     }
   };
 
@@ -83,6 +98,11 @@ export default function DashboardPage() {
 
   const bodyFat = latestMeasurement?.body_fat_percentage || 20;
   const leanMassPercent = Math.max(0, 100 - bodyFat);
+
+  const waterPercent = Math.min(100, Math.round((waterConsumedMl / WATER_GOAL_ML) * 100));
+  const filledWaterBars = Math.round((waterPercent / 100) * 5);
+  const waterLiters = (waterConsumedMl / 1000).toFixed(1).replace('.', ',');
+  const waterGoalLiters = (WATER_GOAL_ML / 1000).toFixed(1).replace('.', ',');
 
   const bentoCard: React.CSSProperties = {
     background: md3.surface,
@@ -242,7 +262,7 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* 2. СОСТАВ ТЕЛА */}
+        {/* 2. СОСТАВ ТЕЛА (в центре круговой диаграммы — вес пользователя) */}
         <div className="embody-span-4" style={bentoCard}>
           <h3 style={{ margin: '0 0 1rem 0', color: md3.textMain, fontSize: '1.2rem', fontWeight: 700 }}>
             ⚖️ Состав тела
@@ -284,7 +304,7 @@ export default function DashboardPage() {
                 }}
               >
                 <span style={{ fontSize: '1.8rem', fontWeight: '800', color: md3.textMain }}>
-                  {latestMeasurement?.weight || '—'}
+                  {latestMeasurement?.weight ?? '—'}
                 </span>
                 <span style={{ fontSize: '0.85rem', color: md3.textMuted }}>кг</span>
               </div>
@@ -387,43 +407,36 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* 4. ДОП. ВИДЖЕТЫ */}
-        <div className="embody-span-6" style={{ display: 'grid', gridTemplateRows: '1fr 1fr', gap: '1.2rem', minWidth: 0 }}>
-          <div style={{ ...bentoCard, padding: '1.5rem', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
-            <div style={{ minWidth: 0 }}>
-              <h4 style={{ margin: '0 0 0.3rem 0', fontSize: '1.1rem', color: md3.textMain, fontWeight: 700 }}>💧 Водный баланс</h4>
-              <p style={{ margin: 0, fontSize: '0.85rem', color: md3.textMuted }}>Выпито 1.5 л из 2.5 л</p>
-            </div>
-            <div style={{ display: 'flex', gap: '4px', flexShrink: 0 }}>
-              {[1, 2, 3, 4, 5].map((i) => (
-                <div key={i} style={{ width: '12px', height: '32px', borderRadius: '6px', background: i <= 3 ? '#3b82f6' : md3.surfaceVariant }} />
-              ))}
-            </div>
+        {/* 4. ВОДНЫЙ БАЛАНС (без блока активности) */}
+        <div className="embody-span-6" style={bentoCard}>
+          <div>
+            <h4 style={{ margin: '0 0 0.4rem 0', fontSize: '1.2rem', color: md3.textMain, fontWeight: 700 }}>
+              💧 Водный баланс
+            </h4>
+            <p style={{ margin: 0, fontSize: '0.9rem', color: md3.textMuted }}>
+              Выпито {waterLiters} л из {waterGoalLiters} л ({waterConsumedMl} из {WATER_GOAL_ML} мл)
+            </p>
           </div>
 
-          <div style={{ ...bentoCard, padding: '1.5rem', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: '1rem' }}>
-            <div style={{ minWidth: 0 }}>
-              <h4 style={{ margin: '0 0 0.3rem 0', fontSize: '1.1rem', color: md3.textMain, fontWeight: 700 }}>👟 Активность</h4>
-              <p style={{ margin: 0, fontSize: '0.85rem', color: md3.textMuted }}>7 450 шагов из 10 000</p>
-            </div>
-            <div
-              style={{
-                width: '40px',
-                height: '40px',
-                borderRadius: '50%',
-                background: `conic-gradient(${md3.primary} ${74.5 * 3.6}deg, ${md3.surfaceVariant} 0deg)`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-              }}
-            >
-              <div style={{ width: '30px', height: '30px', background: md3.surface, borderRadius: '50%' }}></div>
+          <div style={{ marginTop: '1.25rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '1rem', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '1.4rem', fontWeight: 800, color: '#2563eb' }}>{waterPercent}%</span>
+            <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+              {[1, 2, 3, 4, 5].map((i) => (
+                <div
+                  key={i}
+                  style={{
+                    width: '14px',
+                    height: '36px',
+                    borderRadius: '6px',
+                    background: i <= filledWaterBars ? '#3b82f6' : md3.surfaceVariant,
+                  }}
+                />
+              ))}
             </div>
           </div>
         </div>
 
-        {/* 5. АНАЛИТИКА */}
+        {/* 5. ИСТОРИЯ ЗАМЕРОВ */}
         <div className="embody-span-12" style={bentoCard}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.8rem', marginBottom: '1.5rem' }}>
             <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.3rem', fontWeight: 700 }}>📈 История замеров</h3>
@@ -432,56 +445,11 @@ export default function DashboardPage() {
             </span>
           </div>
 
-          {measurementsHistory.length === 0 ? (
-            <div style={{ background: md3.bg, textAlign: 'center', padding: '2.5rem 1.2rem', borderRadius: '16px' }}>
-              <p style={{ color: md3.textMuted, fontSize: '0.95rem', margin: 0 }}>
-                Пока нет истории замеров. Добавьте замер тела для отслеживания прогресса.
-              </p>
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-              {measurementsHistory.map((m, index) => (
-                <div
-                  key={m.id}
-                  style={{
-                    padding: '1.5rem',
-                    background: index === 0 ? md3.primaryContainer : md3.bg,
-                    borderRadius: '20px',
-                    border: `1px solid ${index === 0 ? md3.primary : md3.border}`,
-                    position: 'relative',
-                  }}
-                >
-                  {index === 0 && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: '-10px',
-                        right: '15px',
-                        background: md3.primary,
-                        color: '#fff',
-                        fontSize: '0.7rem',
-                        padding: '0.2rem 0.6rem',
-                        borderRadius: '10px',
-                        fontWeight: 'bold',
-                      }}
-                    >
-                      Текущий
-                    </div>
-                  )}
-                  <div style={{ fontSize: '0.8rem', color: md3.textMuted, marginBottom: '0.8rem', fontWeight: 600 }}>
-                    📅 {m.recorded_at}
-                  </div>
-                  <div style={{ fontSize: '1.4rem', color: md3.textMain, fontWeight: 800, marginBottom: '0.5rem' }}>
-                    {m.weight} <span style={{ fontSize: '0.9rem', fontWeight: 500, color: md3.textMuted }}>кг</span>
-                  </div>
-                  <div style={{ display: 'flex', gap: '1rem', fontSize: '0.85rem', color: md3.textMuted, flexWrap: 'wrap' }}>
-                    {m.waist_cm && <span>📏 {m.waist_cm} см</span>}
-                    {m.body_fat_percentage && <span>💧 {m.body_fat_percentage}%</span>}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+          <div style={{ background: md3.bg, textAlign: 'center', padding: '2.5rem 1.2rem', borderRadius: '16px' }}>
+            <p style={{ color: md3.textMuted, fontSize: '0.95rem', margin: 0 }}>
+              История замеров пока недоступна (в разработке)
+            </p>
+          </div>
         </div>
       </div>
     </div>

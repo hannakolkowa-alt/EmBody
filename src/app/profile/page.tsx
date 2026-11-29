@@ -234,7 +234,14 @@ export default function ProfilePage() {
   return (
     <div
       className="embody-profile-wrapper"
-      style={{ width: '100%', maxWidth: '100%', boxSizing: 'border-box', background: md3.bg, padding: '1rem', borderRadius: '36px' }}
+      style={{
+        width: '100%',
+        maxWidth: '100%',
+        boxSizing: 'border-box',
+        background: md3.bg,
+        padding: '1rem',
+        borderRadius: '36px',
+      }}
     >
       {/* ЗАГОЛОВОК */}
       <div style={{ marginBottom: '1.5rem', padding: '0 0.5rem' }}>
@@ -249,17 +256,32 @@ export default function ProfilePage() {
       <form onSubmit={handleSaveProfile}>
         <div
           className="embody-profile-grid embody-bento-grid"
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: '1.5rem', marginBottom: '1.5rem' }}
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(12, 1fr)',
+            gap: '1.5rem',
+            marginBottom: '1.5rem',
+          }}
         >
-          {/* ЛЕВАЯ КОЛОНКА: АВАТАР + ЛИЧНЫЕ ДАННЫЕ */}
-          <div className="embody-span-8" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', minWidth: 0 }}>
+          {/* ЛЕВАЯ КОЛОНКА: ЛИЧНЫЕ ДАННЫЕ + ОБХВАТЫ ТЕЛА */}
+          <div
+            className="embody-span-8"
+            style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', minWidth: 0 }}
+          >
             {/* ЛИЧНЫЕ ДАННЫЕ */}
             <div className="embody-profile-card" style={cardStyle}>
               <h3 style={{ margin: '0 0 1.25rem 0', color: md3.textMain, fontSize: '1.2rem', fontWeight: 700 }}>
                 👤 Личные данные
               </h3>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gap: '1rem',
+                  marginBottom: '1rem',
+                }}
+              >
                 <div>
                   <label style={labelStyle}>Имя</label>
                   <input
@@ -281,7 +303,13 @@ export default function ProfilePage() {
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gap: '1rem',
+                }}
+              >
                 <div>
                   <label style={labelStyle}>Пол</label>
                   <select
@@ -308,11 +336,29 @@ export default function ProfilePage() {
 
             {/* ОБХВАТЫ ТЕЛА */}
             <div className="embody-profile-card" style={cardStyle}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: '1.25rem',
+                  flexWrap: 'wrap',
+                  gap: '0.5rem',
+                }}
+              >
                 <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.2rem', fontWeight: 700 }}>
                   📏 Обхваты тела
                 </h3>
-                <span style={{ fontSize: '0.8rem', color: md3.textMuted, background: md3.surfaceVariant, padding: '0.4rem 0.8rem', borderRadius: '8px', fontWeight: 500 }}>
+                <span
+                  style={{
+                    fontSize: '0.8rem',
+                    color: md3.textMuted,
+                    background: md3.surfaceVariant,
+                    padding: '0.4rem 0.8rem',
+                    borderRadius: '8px',
+                    fontWeight: 500,
+                  }}
+                >
                   в сантиметрах
                 </span>
               </div>
@@ -320,28 +366,34 @@ export default function ProfilePage() {
               {/* Тип фигуры — только для чтения */}
               <div style={{ marginBottom: '1rem' }}>
                 <label style={labelStyle}>Тип фигуры</label>
-                <div style={{
-                  background: md3.primaryContainer,
-                  color: md3.primary,
-                  padding: '0.8rem 1rem',
-                  borderRadius: '12px',
-                  fontSize: '0.95rem',
-                  fontWeight: 700,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.5rem',
-                  border: `1px solid ${md3.border}`,
-                  cursor: 'default',
-                  maxWidth: '100%',
-                  boxSizing: 'border-box',
-                }}>
+                <div
+                  style={{
+                    background: md3.primaryContainer,
+                    color: md3.primary,
+                    padding: '0.8rem 1rem',
+                    borderRadius: '12px',
+                    fontSize: '0.95rem',
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    border: `1px solid ${md3.border}`,
+                    cursor: 'default',
+                    maxWidth: '100%',
+                    boxSizing: 'border-box',
+                  }}
+                >
                   ⚖️ {measurements.body_type || 'Не определён'}
                 </div>
               </div>
 
               <div
                 className="embody-profile-measurements-grid"
-                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '0.85rem' }}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
+                  gap: '0.85rem',
+                }}
               >
                 {[
                   { label: 'Шея', key: 'neck_cm' as const },
@@ -360,7 +412,15 @@ export default function ProfilePage() {
                       minWidth: 0,
                     }}
                   >
-                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, marginBottom: '0.45rem', color: md3.textMuted }}>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '0.75rem',
+                        fontWeight: 600,
+                        marginBottom: '0.45rem',
+                        color: md3.textMuted,
+                      }}
+                    >
                       {item.label}
                     </label>
                     <input
@@ -383,8 +443,11 @@ export default function ProfilePage() {
             </div>
           </div>
 
-          {/* ПРАВАЯ КОЛОНКА: АВАТАР + НАСТРОЙКИ */}
-          <div className="embody-span-4" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', minWidth: 0 }}>
+          {/* ПРАВАЯ КОЛОНКА: АВАТАР (ПЕРВЫМ НА МОБИЛКЕ) + НАСТРОЙКИ */}
+          <div
+            className="embody-span-4 embody-profile-avatar-col"
+            style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', minWidth: 0 }}
+          >
             <div
               className="embody-profile-card"
               style={{
@@ -393,42 +456,54 @@ export default function ProfilePage() {
                 textAlign: 'center',
               }}
             >
-              <div style={{
-                width: '100px',
-                height: '100px',
-                borderRadius: '50%',
-                background: md3.primary,
-                color: md3.onPrimary,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '2.3rem',
-                fontWeight: 800,
-                margin: '0 auto 1rem auto',
-                boxShadow: '0 15px 35px rgba(56, 102, 65, 0.2)',
-              }}>
+              <div
+                style={{
+                  width: '100px',
+                  height: '100px',
+                  borderRadius: '50%',
+                  background: md3.primary,
+                  color: md3.onPrimary,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '2.3rem',
+                  fontWeight: 800,
+                  margin: '0 auto 1rem auto',
+                  boxShadow: '0 15px 35px rgba(56, 102, 65, 0.2)',
+                }}
+              >
                 {avatarLetter}
               </div>
-              <h3 style={{ margin: '0 0 0.3rem 0', color: md3.textMain, fontSize: '1.25rem', fontWeight: 700, wordBreak: 'break-word' }}>
+              <h3
+                style={{
+                  margin: '0 0 0.3rem 0',
+                  color: md3.textMain,
+                  fontSize: '1.25rem',
+                  fontWeight: 700,
+                  wordBreak: 'break-word',
+                }}
+              >
                 {profile.first_name || 'Без имени'} {profile.last_name}
               </h3>
               <p style={{ margin: '0 0 1rem 0', color: md3.textMuted, fontSize: '0.9rem' }}>
                 {profile.gender === 'male' ? '👨 Мужской профиль' : '👩 Женский профиль'} • {profile.height} см
               </p>
-              <div style={{
-                background: md3.surface,
-                padding: '0.65rem 1rem',
-                borderRadius: '12px',
-                border: `1px solid ${md3.border}`,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                fontSize: '0.85rem',
-                fontWeight: 600,
-                color: md3.textMain,
-                maxWidth: '100%',
-                boxSizing: 'border-box',
-              }}>
+              <div
+                style={{
+                  background: md3.surface,
+                  padding: '0.65rem 1rem',
+                  borderRadius: '12px',
+                  border: `1px solid ${md3.border}`,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  fontSize: '0.85rem',
+                  fontWeight: 600,
+                  color: md3.textMain,
+                  maxWidth: '100%',
+                  boxSizing: 'border-box',
+                }}
+              >
                 ⚖️ {measurements.body_type}
               </div>
             </div>
@@ -498,15 +573,17 @@ export default function ProfilePage() {
           {/* СТАТУС + КНОПКА СОХРАНЕНИЯ */}
           <div className="embody-span-12" style={{ minWidth: 0 }}>
             {statusMsg && (
-              <div style={{
-                padding: '1rem',
-                marginBottom: '1rem',
-                borderRadius: '12px',
-                background: '#dcfce7',
-                color: '#166534',
-                fontSize: '0.9rem',
-                fontWeight: 500,
-              }}>
+              <div
+                style={{
+                  padding: '1rem',
+                  marginBottom: '1rem',
+                  borderRadius: '12px',
+                  background: '#dcfce7',
+                  color: '#166534',
+                  fontSize: '0.9rem',
+                  fontWeight: 500,
+                }}
+              >
                 {statusMsg}
               </div>
             )}
@@ -524,17 +601,19 @@ export default function ProfilePage() {
 
       {/* МОДАЛЬНОЕ ОКНО СМЕНЫ ПАРОЛЯ */}
       {showPasswordModal && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(30, 37, 30, 0.4)',
-          zIndex: 60,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '1rem',
-          backdropFilter: 'blur(4px)',
-        }}>
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(30, 37, 30, 0.4)',
+            zIndex: 60,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            backdropFilter: 'blur(4px)',
+          }}
+        >
           <div
             className="embody-profile-modal"
             style={{
@@ -589,14 +668,16 @@ export default function ProfilePage() {
               </div>
 
               {passwordMsg && (
-                <div style={{
-                  color: passwordMsg.includes('✅') ? '#166534' : '#b91c1c',
-                  background: passwordMsg.includes('✅') ? '#dcfce7' : '#fee2e2',
-                  fontSize: '0.85rem',
-                  fontWeight: 500,
-                  padding: '0.7rem 1rem',
-                  borderRadius: '10px',
-                }}>
+                <div
+                  style={{
+                    color: passwordMsg.includes('✅') ? '#166534' : '#b91c1c',
+                    background: passwordMsg.includes('✅') ? '#dcfce7' : '#fee2e2',
+                    fontSize: '0.85rem',
+                    fontWeight: 500,
+                    padding: '0.7rem 1rem',
+                    borderRadius: '10px',
+                  }}
+                >
                   {passwordMsg}
                 </div>
               )}
@@ -637,3 +718,5 @@ export default function ProfilePage() {
     </div>
   );
 }
+
+

@@ -281,4 +281,7 @@ a {
     max-height: 90vh;
     overflow-y: auto;
   }
+  .embody-profile-avatar-col {
+    order: -1;
+  }
 }

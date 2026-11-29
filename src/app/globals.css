@@ -219,4 +219,39 @@ a {
     grid-template-columns: repeat(2, 1fr) !important;
     gap: 0.6rem !important;
   }
+
+  .embody-workouts-wrapper {
+    padding: 0.25rem 0 0 !important;
+    border-radius: 24px !important;
+  }
+
+  .embody-workouts-tabs {
+    width: 100% !important;
+  }
+
+  .embody-workouts-tabs button {
+    flex: 1;
+    padding: 0.6rem 0.65rem !important;
+    font-size: 0.82rem !important;
+  }
+
+  .embody-workouts-grid {
+    grid-template-columns: 1fr !important;
+    gap: 1rem !important;
+  }
+
+  .embody-workouts-card {
+    padding: 1.15rem !important;
+    border-radius: 22px !important;
+  }
+
+  .embody-workouts-modal {
+    padding: 1.4rem !important;
+    max-height: 90vh;
+    overflow-y: auto;
+  }
+
+  .embody-workouts-modal-row {
+    grid-template-columns: 1fr !important;
+  }
 }

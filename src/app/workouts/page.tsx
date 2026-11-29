@@ -1,0 +1,859 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { supabase } from '@/lib/supabase';
+import { md3 } from '@/components/ui/MD3Theme';
+
+interface WorkoutLog {
+  id: string;
+  activity_type: string;
+  duration_minutes: number;
+  calories_burned: number;
+  logged_at: string;
+}
+
+interface WorkoutItem {
+  id: string;
+  author_id: string;
+  title: string;
+  category: string;
+  image_url: string | null;
+  youtube_url: string | null;
+  is_published: boolean;
+  created_at: string;
+}
+
+const ACTIVITY_TYPES = [
+  { label: 'Ходьба', kcalPerMin: 5 },
+  { label: 'Бег', kcalPerMin: 10 },
+  { label: 'Силовая тренировка', kcalPerMin: 8 },
+  { label: 'Кардио', kcalPerMin: 9 },
+  { label: 'Пилатес', kcalPerMin: 6 },
+  { label: 'Йога', kcalPerMin: 4 },
+  { label: 'Другое', kcalPerMin: 7 },
+];
+
+const WORKOUT_CATEGORIES = ['Все', 'Мои тренировки', 'Сохраненные', 'Силовые', 'Кардио', 'Пилатес', 'Йога'];
+
+export default function WorkoutsPage() {
+  const [userId, setUserId] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'tracker' | 'catalog'>('tracker');
+
+  // Цель расхода калорий
+  const [calorieBurnTarget, setCalorieBurnTarget] = useState<number>(500);
+  const [customTargetInput, setCustomTargetInput] = useState<string>('500');
+
+  // Логи активности за сегодня
+  const [workoutLogs, setWorkoutLogs] = useState<WorkoutLog[]>([]);
+  const [selectedActivity, setSelectedActivity] = useState(ACTIVITY_TYPES[0].label);
+  const [durationMin, setDurationMin] = useState<string>('30');
+
+  // Каталог тренировок (из таблицы workouts)
+  const [workouts, setWorkouts] = useState<WorkoutItem[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState<string>('Все');
+  const [savedWorkoutIds, setSavedWorkoutIds] = useState<string[]>([]);
+  const [likedWorkoutIds, setLikedWorkoutIds] = useState<string[]>([]);
+
+  // Модальное окно добавления тренировки
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [workoutTitle, setWorkoutTitle] = useState('');
+  const [workoutCategory, setWorkoutCategory] = useState('Силовые');
+  const [workoutImageUrl, setWorkoutImageUrl] = useState('');
+  const [workoutYoutubeUrl, setWorkoutYoutubeUrl] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const savedId = localStorage.getItem('embody_user_id');
+    if (savedId) {
+      setUserId(savedId);
+      loadTodayLogs(savedId);
+      loadWorkouts(savedId);
+    }
+  }, []);
+
+  const loadTodayLogs = async (uid: string) => {
+    const today = new Date().toISOString().split('T')[0];
+    const { data } = await supabase
+      .from('workout_logs')
+      .select('*')
+      .eq('user_id', uid)
+      .gte('logged_at', `${today}T00:00:00`)
+      .lte('logged_at', `${today}T23:59:59`)
+      .order('logged_at', { ascending: false });
+
+    if (data) setWorkoutLogs(data);
+  };
+
+  const loadWorkouts = async (uid: string) => {
+    const { data: allWorkouts } = await supabase
+      .from('workouts')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (allWorkouts) setWorkouts(allWorkouts);
+
+    const { data: saved } = await supabase
+      .from('saved_items')
+      .select('item_id')
+      .eq('user_id', uid)
+      .eq('item_type', 'workout');
+
+    if (saved) setSavedWorkoutIds(saved.map((s) => s.item_id));
+  };
+
+  const currentKcalBurn = () => {
+    const act = ACTIVITY_TYPES.find((a) => a.label === selectedActivity) || ACTIVITY_TYPES[0];
+    const mins = Number(durationMin) || 0;
+    return act.kcalPerMin * mins;
+  };
+
+  const handleLogActivity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userId) return;
+
+    const mins = Number(durationMin) || 0;
+    const burned = currentKcalBurn();
+
+    const { error } = await supabase.from('workout_logs').insert([{
+      user_id: userId,
+      activity_type: selectedActivity,
+      duration_minutes: mins,
+      calories_burned: burned,
+    }]);
+
+    if (!error) {
+      loadTodayLogs(userId);
+      setDurationMin('30');
+    } else {
+      console.error('Ошибка записи активности:', error.message);
+    }
+  };
+
+  const handleDeleteLog = async (id: string) => {
+    if (!userId) return;
+    await supabase.from('workout_logs').delete().eq('id', id);
+    loadTodayLogs(userId);
+  };
+
+  const handleCreateWorkout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userId || !workoutTitle.trim()) return;
+
+    setLoading(true);
+    setStatusMsg('');
+
+    const { error } = await supabase.from('workouts').insert([{
+      author_id: userId,
+      title: workoutTitle.trim(),
+      category: workoutCategory,
+      image_url: workoutImageUrl.trim() || null,
+      youtube_url: workoutYoutubeUrl.trim() || null,
+      is_published: true,
+    }]);
+
+    if (error) {
+      setStatusMsg(`Ошибка: ${error.message}`);
+    } else {
+      setWorkoutTitle('');
+      setWorkoutImageUrl('');
+      setWorkoutYoutubeUrl('');
+      setShowAddModal(false);
+      loadWorkouts(userId);
+    }
+    setLoading(false);
+  };
+
+  const handleToggleLike = async (workoutId: string) => {
+    if (!userId) return;
+    const isLiked = likedWorkoutIds.includes(workoutId);
+    if (isLiked) {
+      setLikedWorkoutIds(likedWorkoutIds.filter((id) => id !== workoutId));
+    } else {
+      setLikedWorkoutIds([...likedWorkoutIds, workoutId]);
+    }
+  };
+
+  const handleToggleSave = async (workoutId: string) => {
+    if (!userId) return;
+    const isSaved = savedWorkoutIds.includes(workoutId);
+
+    if (isSaved) {
+      await supabase.from('saved_items').delete().eq('user_id', userId).eq('item_type', 'workout').eq('item_id', workoutId);
+      setSavedWorkoutIds(savedWorkoutIds.filter((id) => id !== workoutId));
+    } else {
+      await supabase.from('saved_items').insert([{ user_id: userId, item_type: 'workout', item_id: workoutId }]);
+      setSavedWorkoutIds([...savedWorkoutIds, workoutId]);
+    }
+  };
+
+  const totalCaloriesBurned = workoutLogs.reduce((sum, item) => sum + item.calories_burned, 0);
+  const burnPercent = Math.min(100, Math.round((totalCaloriesBurned / calorieBurnTarget) * 100));
+
+  const filteredWorkouts = workouts.filter((w) => {
+    if (selectedCategory === 'Все') return true;
+    if (selectedCategory === 'Мои тренировки') return w.author_id === userId;
+    if (selectedCategory === 'Сохраненные') return savedWorkoutIds.includes(w.id);
+    return w.category === selectedCategory;
+  });
+
+  // --- СТИЛИ MD3 ---
+  const cardStyle: React.CSSProperties = {
+    background: md3.surface,
+    padding: '2rem',
+    borderRadius: md3.radius,
+    border: `1px solid ${md3.border}`,
+    boxShadow: '0 8px 24px rgba(56, 102, 65, 0.04)',
+  };
+
+  const inputStyle: React.CSSProperties = {
+    width: '100%',
+    padding: '0.8rem 1rem',
+    borderRadius: '12px',
+    border: `1px solid ${md3.border}`,
+    background: md3.bg,
+    color: md3.textMain,
+    fontSize: '0.95rem',
+    outline: 'none',
+    boxSizing: 'border-box',
+    fontFamily: 'inherit',
+  };
+
+  const primaryButtonStyle: React.CSSProperties = {
+    background: md3.primary,
+    color: md3.onPrimary,
+    padding: '0.8rem 1.5rem',
+    borderRadius: '12px',
+    border: 'none',
+    fontWeight: 600,
+    fontSize: '0.95rem',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '0.5rem',
+    transition: 'opacity 0.2s',
+  };
+
+  const labelStyle: React.CSSProperties = {
+    display: 'block',
+    fontSize: '0.8rem',
+    fontWeight: 600,
+    marginBottom: '0.4rem',
+    color: md3.textMuted,
+  };
+
+  return (
+    <div style={{ width: '100%', background: md3.bg, padding: '1rem', borderRadius: '36px' }}>
+      
+      {/* ЗАГОЛОВОК */}
+      <div style={{ marginBottom: '2rem', padding: '0 1rem' }}>
+        <h1 style={{ margin: '0 0 0.5rem 0', fontSize: '2rem', color: md3.textMain, fontWeight: 700 }}>
+          💪 Активность и тренировки
+        </h1>
+        <p style={{ margin: 0, color: md3.textMuted, fontSize: '1rem' }}>
+          Записывай тренировки и находи новые программы
+        </p>
+      </div>
+
+      {/* ПЕРЕКЛЮЧАТЕЛЬ РАЗДЕЛОВ (Segmented Button) */}
+      <div style={{ 
+        display: 'flex', 
+        gap: '0.5rem', 
+        marginBottom: '2rem', 
+        background: md3.surface, 
+        padding: '0.5rem', 
+        borderRadius: '20px', 
+        border: `1px solid ${md3.border}`,
+        width: 'fit-content',
+        margin: '0 auto 2rem auto'
+      }}>
+        {[
+          { id: 'tracker', label: '🔥 Дневник активности' },
+          { id: 'catalog', label: '📚 Каталог тренировок' }
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveTab(tab.id as any)}
+            style={{
+              padding: '0.7rem 1.5rem',
+              borderRadius: '16px',
+              border: 'none',
+              fontWeight: 600,
+              fontSize: '0.9rem',
+              cursor: 'pointer',
+              transition: 'all 0.2s',
+              background: activeTab === tab.id ? md3.primary : 'transparent',
+              color: activeTab === tab.id ? md3.onPrimary : md3.textMuted,
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* =========================================================
+          1. ДНЕВНИК АКТИВНОСТИ
+         ========================================================= */}
+      {activeTab === 'tracker' && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: '1.5rem' }}>
+          
+          {/* ЛЕВАЯ КОЛОНКА: КРУГ + ЦЕЛЬ (7 колонок) */}
+          <div style={{ 
+            gridColumn: 'span 7', 
+            ...cardStyle,
+            background: `linear-gradient(135deg, ${md3.surface} 0%, ${md3.primaryContainer} 150%)`,
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
+              <div>
+                <h3 style={{ margin: '0 0 0.5rem 0', color: md3.textMain, fontSize: '1.4rem', fontWeight: 700 }}>
+                  Расход калорий
+                </h3>
+                <p style={{ margin: 0, color: md3.textMuted, fontSize: '0.9rem' }}>
+                  {totalCaloriesBurned >= calorieBurnTarget 
+                    ? '🎉 Цель по расходу энергии выполнена!' 
+                    : '💪 Продолжай в том же духе!'}
+                </p>
+              </div>
+              
+              <div style={{ 
+                background: md3.surface, 
+                padding: '0.5rem 1rem', 
+                borderRadius: '12px', 
+                border: `1px solid ${md3.border}`,
+                display: 'flex', 
+                alignItems: 'center', 
+                gap: '0.6rem',
+              }}>
+                <span style={{ fontSize: '0.8rem', color: md3.textMuted, fontWeight: 500 }}>Цель:</span>
+                <input
+                  type="number"
+                  value={customTargetInput}
+                  onChange={(e) => setCustomTargetInput(e.target.value)}
+                  onBlur={() => setCalorieBurnTarget(Number(customTargetInput) || 500)}
+                  style={{ 
+                    width: '70px', 
+                    padding: '0.3rem 0.5rem', 
+                    borderRadius: '8px', 
+                    border: `1px solid ${md3.border}`, 
+                    textAlign: 'center',
+                    background: md3.bg,
+                    color: md3.textMain,
+                    fontWeight: 700,
+                    fontSize: '0.9rem',
+                  }}
+                />
+                <span style={{ fontSize: '0.8rem', color: md3.textMuted, fontWeight: 500 }}>ккал</span>
+              </div>
+            </div>
+
+            {/* Круг + числа */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '2rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+              <div style={{
+                width: '200px', 
+                height: '200px', 
+                borderRadius: '50%', 
+                background: `conic-gradient(${md3.primary} ${burnPercent * 3.6}deg, ${md3.surfaceVariant} 0deg)`,
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center',
+                boxShadow: '0 15px 35px rgba(56, 102, 65, 0.15)',
+              }}>
+                <div style={{ 
+                  width: '170px', 
+                  height: '170px', 
+                  background: md3.surface, 
+                  borderRadius: '50%', 
+                  display: 'flex', 
+                  flexDirection: 'column', 
+                  alignItems: 'center', 
+                  justifyContent: 'center',
+                  boxShadow: 'inset 0 4px 10px rgba(0,0,0,0.05)',
+                }}>
+                  <span style={{ fontSize: '2.5rem', fontWeight: 800, color: md3.textMain }}>
+                    {burnPercent}%
+                  </span>
+                  <span style={{ fontSize: '0.85rem', color: md3.textMuted, fontWeight: 500 }}>выполнено</span>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <div>
+                  <div style={{ fontSize: '0.85rem', color: md3.textMuted, marginBottom: '0.2rem', fontWeight: 500 }}>Сожжено</div>
+                  <div style={{ fontSize: '1.8rem', fontWeight: 800, color: md3.primary }}>
+                    {totalCaloriesBurned} <span style={{ fontSize: '1rem', color: md3.textMuted, fontWeight: 500 }}>ккал</span>
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.85rem', color: md3.textMuted, marginBottom: '0.2rem', fontWeight: 500 }}>Осталось до цели</div>
+                  <div style={{ fontSize: '1.4rem', fontWeight: 700, color: md3.textMain }}>
+                    {Math.max(0, calorieBurnTarget - totalCaloriesBurned)} <span style={{ fontSize: '0.9rem', color: md3.textMuted, fontWeight: 500 }}>ккал</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* ПРАВАЯ КОЛОНКА: ФОРМА (5 колонок) */}
+          <div style={{ gridColumn: 'span 5', ...cardStyle }}>
+            <h3 style={{ margin: '0 0 1.2rem 0', color: md3.textMain, fontSize: '1.2rem', fontWeight: 700 }}>
+              Записать активность
+            </h3>
+            
+            <form onSubmit={handleLogActivity} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div>
+                <label style={labelStyle}>Тип активности</label>
+                <select
+                  value={selectedActivity}
+                  onChange={(e) => setSelectedActivity(e.target.value)}
+                  style={{ ...inputStyle, cursor: 'pointer' }}
+                >
+                  {ACTIVITY_TYPES.map((a) => (
+                    <option key={a.label} value={a.label}>{a.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label style={labelStyle}>Длительность (минут)</label>
+                <input
+                  type="number"
+                  value={durationMin}
+                  onChange={(e) => setDurationMin(e.target.value)}
+                  min="1"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div style={{ 
+                background: md3.primaryContainer, 
+                padding: '1rem', 
+                borderRadius: '12px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+              }}>
+                <span style={{ fontSize: '0.85rem', color: md3.primary, fontWeight: 600 }}>Сожжётся примерно:</span>
+                <span style={{ fontSize: '1.2rem', fontWeight: 800, color: md3.primary }}>
+                  {currentKcalBurn()} ккал
+                </span>
+              </div>
+
+              <button type="submit" style={{ ...primaryButtonStyle, width: '100%', padding: '0.9rem' }}>
+                + Записать
+              </button>
+            </form>
+          </div>
+
+          {/* ИСТОРИЯ АКТИВНОСТИ (12 колонок) */}
+          <div style={{ gridColumn: 'span 12', ...cardStyle }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+              <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.3rem', fontWeight: 700 }}>
+                Активность сегодня
+              </h3>
+              <span style={{ 
+                fontSize: '0.8rem', 
+                color: md3.textMuted, 
+                background: md3.surfaceVariant, 
+                padding: '0.4rem 0.8rem', 
+                borderRadius: '8px',
+                fontWeight: 500,
+              }}>
+                Записей: {workoutLogs.length}
+              </span>
+            </div>
+
+            {workoutLogs.length === 0 ? (
+              <div style={{ 
+                textAlign: 'center', 
+                padding: '3rem 2rem', 
+                background: md3.bg, 
+                borderRadius: '16px',
+              }}>
+                <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>🏃</div>
+                <p style={{ color: md3.textMuted, fontSize: '0.95rem', margin: 0 }}>
+                  Пока нет записей об активности. Добавь первую тренировку выше ☝️
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '1rem' }}>
+                {workoutLogs.map((log, index) => (
+                  <div 
+                    key={log.id} 
+                    style={{ 
+                      padding: '1.5rem', 
+                      background: index === 0 ? md3.primaryContainer : md3.bg, 
+                      borderRadius: '20px', 
+                      border: `1px solid ${index === 0 ? md3.primary : md3.border}`,
+                      position: 'relative',
+                    }}
+                  >
+                    {index === 0 && (
+                      <div style={{ 
+                        position: 'absolute', 
+                        top: '-10px', 
+                        right: '15px', 
+                        background: md3.primary, 
+                        color: md3.onPrimary, 
+                        fontSize: '0.7rem', 
+                        padding: '0.25rem 0.7rem', 
+                        borderRadius: '10px', 
+                        fontWeight: 700,
+                      }}>
+                        Последняя
+                      </div>
+                    )}
+                    
+                    <div style={{ fontSize: '0.8rem', color: md3.textMuted, marginBottom: '0.6rem', fontWeight: 600 }}>
+                      ⏱ {log.duration_minutes} мин
+                    </div>
+                    
+                    <div style={{ fontSize: '1.1rem', color: md3.textMain, fontWeight: 700, marginBottom: '0.5rem' }}>
+                      {log.activity_type}
+                    </div>
+                    
+                    <div style={{ 
+                      display: 'flex', 
+                      alignItems: 'center', 
+                      gap: '0.4rem',
+                      fontSize: '1rem', 
+                      fontWeight: 700, 
+                      color: '#d97706',
+                    }}>
+                      🔥 {log.calories_burned} ккал
+                    </div>
+
+                    <button 
+                      onClick={() => handleDeleteLog(log.id)} 
+                      style={{ 
+                        marginTop: '1rem',
+                        background: 'transparent',
+                        color: md3.textMuted,
+                        border: `1px solid ${md3.border}`,
+                        padding: '0.4rem 0.8rem',
+                        borderRadius: '8px',
+                        cursor: 'pointer',
+                        fontSize: '0.8rem',
+                        fontWeight: 500,
+                        width: '100%',
+                      }}
+                    >
+                      🗑️ Удалить
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+        </div>
+      )}
+
+      {/* =========================================================
+          2. КАТАЛОГ ТРЕНИРОВОК
+         ========================================================= */}
+      {activeTab === 'catalog' && (
+        <div style={{ ...cardStyle }}>
+          
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', flexWrap: 'wrap', gap: '1rem' }}>
+            <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.4rem', fontWeight: 700 }}>
+              📚 Каталог тренировок
+            </h3>
+            <button
+              onClick={() => setShowAddModal(true)}
+              style={{ ...primaryButtonStyle }}
+            >
+              + Добавить тренировку
+            </button>
+          </div>
+
+          {/* Фильтры */}
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '2rem' }}>
+            {WORKOUT_CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setSelectedCategory(cat)}
+                style={{
+                  padding: '0.5rem 1.2rem',
+                  borderRadius: '20px',
+                  border: `1px solid ${selectedCategory === cat ? md3.primary : md3.border}`,
+                  cursor: 'pointer',
+                  fontWeight: 600,
+                  fontSize: '0.85rem',
+                  background: selectedCategory === cat ? md3.primary : md3.surface,
+                  color: selectedCategory === cat ? md3.onPrimary : md3.textMuted,
+                  transition: 'all 0.2s',
+                }}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {filteredWorkouts.length === 0 ? (
+            <div style={{ 
+              textAlign: 'center', 
+              padding: '3rem', 
+              background: md3.bg, 
+              borderRadius: '16px',
+            }}>
+              <p style={{ color: md3.textMuted, fontSize: '0.95rem', margin: 0 }}>
+                В этой категории пока ничего нет.
+              </p>
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.5rem' }}>
+              {filteredWorkouts.map((workout) => {
+                const isSaved = savedWorkoutIds.includes(workout.id);
+                const isLiked = likedWorkoutIds.includes(workout.id);
+
+                return (
+                  <div 
+                    key={workout.id} 
+                    style={{ 
+                      border: `1px solid ${md3.border}`, 
+                      borderRadius: '20px', 
+                      overflow: 'hidden', 
+                      display: 'flex', 
+                      flexDirection: 'column', 
+                      background: md3.surface,
+                      boxShadow: '0 4px 12px rgba(0,0,0,0.02)',
+                    }}
+                  >
+                    {workout.image_url ? (
+                      <img src={workout.image_url} alt={workout.title} style={{ width: '100%', height: '180px', objectFit: 'cover' }} />
+                    ) : (
+                      <div style={{ 
+                        width: '100%', 
+                        height: '140px', 
+                        background: md3.bg, 
+                        display: 'flex', 
+                        alignItems: 'center', 
+                        justifyContent: 'center', 
+                        fontSize: '2.5rem',
+                      }}>
+                        🏋️
+                      </div>
+                    )}
+
+                    <div style={{ padding: '1.2rem', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                      <div>
+                        <span style={{ 
+                          fontSize: '0.75rem', 
+                          background: md3.primaryContainer, 
+                          color: md3.primary, 
+                          padding: '0.3rem 0.8rem', 
+                          borderRadius: '12px', 
+                          fontWeight: 700,
+                          display: 'inline-block',
+                          marginBottom: '0.8rem',
+                        }}>
+                          {workout.category}
+                        </span>
+                        <h4 style={{ margin: '0 0 0.8rem 0', color: md3.textMain, fontSize: '1.1rem', fontWeight: 700 }}>
+                          {workout.title}
+                        </h4>
+
+                        {workout.youtube_url && (
+                          <a 
+                            href={workout.youtube_url} 
+                            target="_blank" 
+                            rel="noopener noreferrer" 
+                            style={{ 
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.4rem',
+                              marginBottom: '1rem', 
+                              color: md3.primary, 
+                              fontSize: '0.85rem', 
+                              fontWeight: 600, 
+                              textDecoration: 'none',
+                              background: md3.primaryContainer,
+                              padding: '0.4rem 0.8rem',
+                              borderRadius: '10px',
+                            }}
+                          >
+                            ▶ Смотреть на YouTube
+                          </a>
+                        )}
+                      </div>
+
+                      <div style={{ 
+                        display: 'flex', 
+                        alignItems: 'center', 
+                        justifyContent: 'space-between', 
+                        borderTop: `1px solid ${md3.border}`, 
+                        paddingTop: '1rem', 
+                        gap: '0.5rem',
+                      }}>
+                        <button
+                          onClick={() => handleToggleLike(workout.id)}
+                          style={{ 
+                            background: isLiked ? '#fee2e2' : md3.bg, 
+                            border: `1px solid ${md3.border}`, 
+                            padding: '0.5rem 0.9rem', 
+                            borderRadius: '10px', 
+                            fontSize: '0.85rem', 
+                            cursor: 'pointer', 
+                            fontWeight: 600, 
+                            color: isLiked ? '#b91c1c' : md3.textMain,
+                          }}
+                        >
+                          {isLiked ? '❤️' : '🤍'} {isLiked ? 1 : 0}
+                        </button>
+
+                        <button
+                          onClick={() => handleToggleSave(workout.id)}
+                          style={{ 
+                            background: isSaved ? '#fef3c7' : md3.bg, 
+                            border: `1px solid ${md3.border}`, 
+                            padding: '0.5rem 0.9rem', 
+                            borderRadius: '10px', 
+                            fontSize: '0.85rem', 
+                            cursor: 'pointer', 
+                            fontWeight: 600,
+                            color: isSaved ? '#d97706' : md3.textMain,
+                          }}
+                        >
+                          {isSaved ? '★ В избранном' : '☆ Сохранить'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* МОДАЛЬНОЕ ОКНО ДОБАВЛЕНИЯ ТРЕНИРОВКИ */}
+      {showAddModal && (
+        <div style={{
+          position: 'fixed', 
+          inset: 0, 
+          background: 'rgba(30, 37, 30, 0.4)', 
+          zIndex: 50,
+          display: 'flex', 
+          alignItems: 'center', 
+          justifyContent: 'center', 
+          padding: '1rem',
+          backdropFilter: 'blur(4px)',
+        }}>
+          <div style={{ 
+            background: md3.surface, 
+            padding: '2.5rem', 
+            borderRadius: '24px', 
+            width: '100%', 
+            maxWidth: '480px', 
+            boxShadow: '0 20px 40px rgba(0,0,0,0.1)',
+          }}>
+            <h3 style={{ margin: '0 0 0.5rem 0', color: md3.textMain, fontSize: '1.4rem', fontWeight: 700 }}>
+              ➕ Новая тренировка
+            </h3>
+            <p style={{ fontSize: '0.85rem', color: md3.textMuted, marginBottom: '1.5rem' }}>
+              Заполни поля и опубликуй её в каталоге
+            </p>
+            
+            <form onSubmit={handleCreateWorkout} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div>
+                <label style={labelStyle}>Название</label>
+                <input
+                  type="text"
+                  value={workoutTitle}
+                  onChange={(e) => setWorkoutTitle(e.target.value)}
+                  required
+                  placeholder="Например: Утренняя йога"
+                  style={inputStyle}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <div>
+                  <label style={labelStyle}>Категория</label>
+                  <select
+                    value={workoutCategory}
+                    onChange={(e) => setWorkoutCategory(e.target.value)}
+                    style={{ ...inputStyle, cursor: 'pointer' }}
+                  >
+                    <option value="Силовые">Силовые</option>
+                    <option value="Кардио">Кардио</option>
+                    <option value="Пилатес">Пилатес</option>
+                    <option value="Йога">Йога</option>
+                    <option value="Другое">Другое</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={labelStyle}>Фото (URL)</label>
+                  <input
+                    type="url"
+                    value={workoutImageUrl}
+                    onChange={(e) => setWorkoutImageUrl(e.target.value)}
+                    placeholder="https://..."
+                    style={inputStyle}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={labelStyle}>Ссылка на YouTube</label>
+                <input
+                  type="url"
+                  value={workoutYoutubeUrl}
+                  onChange={(e) => setWorkoutYoutubeUrl(e.target.value)}
+                  placeholder="https://youtube.com/watch?v=..."
+                  style={inputStyle}
+                />
+              </div>
+
+              {statusMsg && (
+                <div style={{ 
+                  color: '#b91c1c', 
+                  fontSize: '0.85rem', 
+                  fontWeight: 500,
+                  padding: '0.7rem',
+                  background: '#fee2e2',
+                  borderRadius: '10px',
+                }}>
+                  {statusMsg}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  style={{ 
+                    flex: 1, 
+                    padding: '0.8rem', 
+                    background: md3.bg, 
+                    color: md3.textMain, 
+                    border: 'none', 
+                    borderRadius: '12px', 
+                    fontWeight: 600, 
+                    cursor: 'pointer',
+                    fontSize: '0.95rem',
+                  }}
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  style={{ 
+                    ...primaryButtonStyle, 
+                    flex: 1,
+                    opacity: loading ? 0.7 : 1,
+                  }}
+                >
+                  {loading ? 'Публикация...' : 'Опубликовать'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}

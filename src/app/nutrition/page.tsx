@@ -1,0 +1,1038 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { supabase } from '@/lib/supabase';
+import { md3 } from '@/components/ui/MD3Theme';
+
+interface SuggestedProduct {
+  code: string;
+  title: string;
+  brands?: string;
+  calories: number;
+  proteins: number;
+  fats: number;
+  carbs: number;
+}
+
+interface IngredientItem {
+  id: string;
+  title: string;
+  weightG: number;
+  cookingMethod: string;
+  calories: number;
+  proteins: number;
+  fats: number;
+  carbs: number;
+}
+
+interface FoodLog {
+  id: string;
+  product_name: string;
+  weight_g: number;
+  calories: number;
+  proteins: number;
+  fats: number;
+  carbs: number;
+  consumed_at: string;
+}
+
+interface Recipe {
+  id: string;
+  author_id: string;
+  title: string;
+  category: string;
+  image_url: string | null;
+  cooking_method: string | null;
+  total_calories: number;
+  total_proteins?: number | null;
+  total_fats?: number | null;
+  total_carbs?: number | null;
+  is_published: boolean;
+}
+
+const COOKING_METHODS = [
+  { label: 'Без обработки / сырой', multiplier: 1.0, extraKcalPer100g: 0 },
+  { label: 'Варка / на пару', multiplier: 1.0, extraKcalPer100g: 0 },
+  { label: 'Запекание в духовке', multiplier: 1.02, extraKcalPer100g: 5 },
+  { label: 'Тушение', multiplier: 1.05, extraKcalPer100g: 10 },
+  { label: 'Жарка на масле', multiplier: 1.15, extraKcalPer100g: 45 },
+];
+
+const RECIPE_CATEGORIES = ['Все', 'Мои блюда', 'Завтраки', 'Обеды', 'Ужины', 'Перекусы'];
+
+export default function NutritionPage() {
+  const [userId, setUserId] = useState<string | null>(null);
+  const [activeSubTab, setActiveSubTab] = useState<'diary' | 'water' | 'recipes'>('diary');
+
+  const [waterTarget, setWaterTarget] = useState<number>(2200);
+  const [foodLogs, setFoodLogs] = useState<FoodLog[]>([]);
+  const [totalWater, setTotalWater] = useState<number>(0);
+
+  const [dishTitle, setDishTitle] = useState('');
+  const [productInput, setProductInput] = useState('');
+  const [suggestions, setSuggestions] = useState<SuggestedProduct[]>([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const [isSearching, setIsSearching] = useState(false);
+
+  const [currentSelectedProduct, setCurrentSelectedProduct] = useState<SuggestedProduct | null>(null);
+  const [currentWeight, setCurrentWeight] = useState<string>('100');
+  const [currentMethod, setCurrentMethod] = useState<string>(COOKING_METHODS[0].label);
+  const [ingredients, setIngredients] = useState<IngredientItem[]>([]);
+
+  const [showAddCustomModal, setShowAddCustomModal] = useState(false);
+  const [customTitle, setCustomTitle] = useState('');
+  const [customKcal, setCustomKcal] = useState('');
+  const [customProt, setCustomProt] = useState('');
+  const [customFat, setCustomFat] = useState('');
+  const [customCarb, setCustomCarb] = useState('');
+  const [customMsg, setCustomMsg] = useState('');
+
+  const [saveToMyDishes, setSaveToMyDishes] = useState<boolean>(true);
+  const [publishAsRecipe, setPublishAsRecipe] = useState<boolean>(false);
+  const [recipeCategory, setRecipeCategory] = useState<string>('Завтраки');
+  const [recipeImageUrl, setRecipeImageUrl] = useState<string>('');
+  const [recipeDescription, setRecipeDescription] = useState<string>('');
+
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [selectedCategory, setSelectedCategory] = useState<string>('Все');
+  const [savedRecipeIds, setSavedRecipeIds] = useState<string[]>([]);
+
+  const [loading, setLoading] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+
+  useEffect(() => {
+    const savedId = localStorage.getItem('embody_user_id');
+    if (savedId) {
+      setUserId(savedId);
+      loadUserData(savedId);
+      loadTodayLogs(savedId);
+      loadRecipes(savedId);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (productInput.trim().length < 2) {
+      setSuggestions([]);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setIsSearching(true);
+      try {
+        const res = await fetch(`/api/products?q=${encodeURIComponent(productInput)}`);
+        const data = await res.json();
+        setSuggestions(data.products || []);
+        setShowSuggestions(true);
+      } catch {
+        setSuggestions([]);
+      }
+      setIsSearching(false);
+    }, 400);
+
+    return () => clearTimeout(timer);
+  }, [productInput]);
+
+  const loadUserData = async (uid: string) => {
+    const { data } = await supabase.from('users').select('daily_water_target_ml').eq('id', uid).single();
+    if (data && data.daily_water_target_ml) setWaterTarget(data.daily_water_target_ml);
+  };
+
+  const loadTodayLogs = async (uid: string) => {
+    const today = new Date().toISOString().split('T')[0];
+
+    const { data: logs } = await supabase
+      .from('food_logs')
+      .select('*')
+      .eq('user_id', uid)
+      .gte('consumed_at', `${today}T00:00:00`)
+      .lte('consumed_at', `${today}T23:59:59`)
+      .order('consumed_at', { ascending: false });
+
+    if (logs) setFoodLogs(logs);
+
+    const { data: water } = await supabase
+      .from('water_logs')
+      .select('amount_ml')
+      .eq('user_id', uid)
+      .gte('logged_at', `${today}T00:00:00`)
+      .lte('logged_at', `${today}T23:59:59`);
+
+    if (water) {
+      setTotalWater(water.reduce((sum, item) => sum + item.amount_ml, 0));
+    }
+  };
+
+  const loadRecipes = async (uid: string) => {
+    const { data: allRecipes } = await supabase
+      .from('recipes')
+      .select('*')
+      .or(`is_published.eq.true,author_id.eq.${uid}`)
+      .order('created_at', { ascending: false });
+
+    if (allRecipes) setRecipes(allRecipes);
+
+    const { data: saved } = await supabase.from('saved_items').select('item_id').eq('user_id', uid).eq('item_type', 'recipe');
+    if (saved) setSavedRecipeIds(saved.map((s) => s.item_id));
+  };
+
+  const handleSelectSuggestion = (item: SuggestedProduct) => {
+    setCurrentSelectedProduct(item);
+    setProductInput(item.brands ? `${item.title} (${item.brands})` : item.title);
+    setShowSuggestions(false);
+  };
+
+  const handleSaveCustomProduct = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customTitle.trim() || !customKcal) return;
+
+    const { data, error } = await supabase
+      .from('products')
+      .insert([{
+        title: customTitle.trim(),
+        calories_per_100g: Number(customKcal),
+        proteins_per_100g: Number(customProt) || 0,
+        fats_per_100g: Number(customFat) || 0,
+        carbs_per_100g: Number(customCarb) || 0,
+      }])
+      .select()
+      .single();
+
+    if (error) {
+      setCustomMsg(`Ошибка: ${error.message}`);
+    } else if (data) {
+      handleSelectSuggestion({
+        code: data.id,
+        title: data.title,
+        brands: 'Пользовательский',
+        calories: Number(data.calories_per_100g),
+        proteins: Number(data.proteins_per_100g),
+        fats: Number(data.fats_per_100g),
+        carbs: Number(data.carbs_per_100g),
+      });
+      setShowAddCustomModal(false);
+      setCustomTitle('');
+      setCustomKcal('');
+      setCustomProt('');
+      setCustomFat('');
+      setCustomCarb('');
+      setCustomMsg('');
+    }
+  };
+
+  const handleAddIngredient = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentSelectedProduct) return;
+
+    const grams = Number(currentWeight) || 100;
+    const methodObj = COOKING_METHODS.find((m) => m.label === currentMethod) || COOKING_METHODS[0];
+
+    const rawKcal = (currentSelectedProduct.calories * grams) / 100;
+    const cookingExtra = (methodObj.extraKcalPer100g * grams) / 100;
+    const cals = Math.round(rawKcal * methodObj.multiplier + cookingExtra);
+    const prots = Number(((currentSelectedProduct.proteins * grams) / 100).toFixed(2));
+    const fats = Number(((currentSelectedProduct.fats * grams) / 100 + cookingExtra / 9).toFixed(2));
+    const carbs = Number(((currentSelectedProduct.carbs * grams) / 100).toFixed(2));
+
+    const newIng: IngredientItem = {
+      id: Math.random().toString(),
+      title: currentSelectedProduct.brands ? `${currentSelectedProduct.title} (${currentSelectedProduct.brands})` : currentSelectedProduct.title,
+      weightG: grams,
+      cookingMethod: currentMethod,
+      calories: cals,
+      proteins: prots,
+      fats: fats,
+      carbs: carbs,
+    };
+
+    setIngredients([...ingredients, newIng]);
+    setCurrentSelectedProduct(null);
+    setProductInput('');
+    setCurrentWeight('100');
+  };
+
+  const handleRemoveIngredient = (id: string) => {
+    setIngredients(ingredients.filter((i) => i.id !== id));
+  };
+
+  const totalDishCalories = ingredients.reduce((sum, i) => sum + i.calories, 0);
+  const totalDishProteins = ingredients.reduce((sum, i) => sum + i.proteins, 0);
+  const totalDishFats = ingredients.reduce((sum, i) => sum + i.fats, 0);
+  const totalDishCarbs = ingredients.reduce((sum, i) => sum + i.carbs, 0);
+  const totalDishWeight = ingredients.reduce((sum, i) => sum + i.weightG, 0);
+
+  const handleSaveCompleteDish = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userId || ingredients.length === 0 || !dishTitle.trim()) return;
+
+    setLoading(true);
+    setStatusMsg('');
+
+    let createdRecipeId: string | null = null;
+
+    if (saveToMyDishes || publishAsRecipe) {
+      const { data: recipeData, error: recipeErr } = await supabase
+        .from('recipes')
+        .insert([{
+          author_id: userId,
+          title: dishTitle.trim(),
+          category: publishAsRecipe ? recipeCategory : 'Мои блюда',
+          image_url: publishAsRecipe && recipeImageUrl.trim() ? recipeImageUrl.trim() : null,
+          cooking_method: `${ingredients.map((i) => `${i.title} (${i.weightG}г)`).join(', ')}. ${recipeDescription}`,
+          total_calories: totalDishCalories,
+          total_proteins: Number(totalDishProteins.toFixed(1)),
+          total_fats: Number(totalDishFats.toFixed(1)),
+          total_carbs: Number(totalDishCarbs.toFixed(1)),
+          is_published: publishAsRecipe,
+        }])
+        .select()
+        .single();
+
+      if (recipeErr) {
+        setStatusMsg(`Ошибка: ${recipeErr.message}`);
+        setLoading(false);
+        return;
+      }
+      if (recipeData) {
+        createdRecipeId = recipeData.id;
+        loadRecipes(userId);
+      }
+    }
+
+    const { error } = await supabase.from('food_logs').insert([{
+      user_id: userId,
+      recipe_id: createdRecipeId,
+      product_name: dishTitle.trim(),
+      weight_g: totalDishWeight,
+      calories: totalDishCalories,
+      proteins: Number(totalDishProteins.toFixed(1)),
+      fats: Number(totalDishFats.toFixed(1)),
+      carbs: Number(totalDishCarbs.toFixed(1)),
+    }]);
+
+    if (error) {
+      setStatusMsg(`Ошибка записи: ${error.message}`);
+    } else {
+      setStatusMsg('Блюдо успешно добавлено в дневник!');
+      setDishTitle('');
+      setIngredients([]);
+      loadTodayLogs(userId);
+    }
+    setLoading(false);
+  };
+
+  const handleEatRecipe = async (recipe: Recipe) => {
+    if (!userId) return;
+    await supabase.from('food_logs').insert([{
+      user_id: userId,
+      recipe_id: recipe.id,
+      product_name: recipe.title,
+      weight_g: 250,
+      calories: recipe.total_calories,
+      proteins: Number(recipe.total_proteins ?? 0),
+      fats: Number(recipe.total_fats ?? 0),
+      carbs: Number(recipe.total_carbs ?? 0),
+    }]);
+    loadTodayLogs(userId);
+    setActiveSubTab('diary');
+  };
+
+  const toggleSaveRecipe = async (recipeId: string) => {
+    if (!userId) return;
+    if (savedRecipeIds.includes(recipeId)) {
+      await supabase.from('saved_items').delete().eq('user_id', userId).eq('item_type', 'recipe').eq('item_id', recipeId);
+      setSavedRecipeIds(savedRecipeIds.filter((id) => id !== recipeId));
+    } else {
+      await supabase.from('saved_items').insert([{ user_id: userId, item_type: 'recipe', item_id: recipeId }]);
+      setSavedRecipeIds([...savedRecipeIds, recipeId]);
+    }
+  };
+
+  const handleDeleteRecipe = async (recipeId: string) => {
+    if (!userId) return;
+    if (!confirm('Вы уверены, что хотите удалить это блюдо?')) return;
+
+    await supabase.from('recipes').delete().eq('id', recipeId).eq('author_id', userId);
+    await supabase.from('saved_items').delete().eq('user_id', userId).eq('item_type', 'recipe').eq('item_id', recipeId);
+
+    loadRecipes(userId);
+  };
+
+  const handleDeleteLog = async (id: string) => {
+    if (!userId) return;
+    await supabase.from('food_logs').delete().eq('id', id);
+    loadTodayLogs(userId);
+  };
+
+  const handleAddWater = async (ml: number) => {
+    if (!userId) return;
+    await supabase.from('water_logs').insert([{ user_id: userId, amount_ml: ml }]);
+    loadTodayLogs(userId);
+  };
+
+  const waterPercent = Math.min(100, Math.round((totalWater / waterTarget) * 100));
+
+  const filteredRecipes = recipes.filter((r) => {
+    if (selectedCategory === 'Все') return r.is_published || r.author_id === userId;
+    if (selectedCategory === 'Мои блюда') return r.author_id === userId || savedRecipeIds.includes(r.id);
+    return r.is_published && r.category === selectedCategory;
+  });
+
+  // --- Расчёты для донат-круга БЖУ (производные от foodLogs) ---
+  const totalCaloriesToday = foodLogs.reduce((sum, l) => sum + l.calories, 0);
+  const totalProtein = foodLogs.reduce((sum, l) => sum + Number(l.proteins), 0);
+  const totalFat = foodLogs.reduce((sum, l) => sum + Number(l.fats), 0);
+  const totalCarbs = foodLogs.reduce((sum, l) => sum + Number(l.carbs), 0);
+
+  const bCal = totalProtein * 4;
+  const fCal = totalFat * 9;
+  const cCal = totalCarbs * 4;
+  const totalMacroCal = bCal + fCal + cCal;
+
+  const bDeg = totalMacroCal > 0 ? (bCal / totalMacroCal) * 360 : 0;
+  const fDeg = totalMacroCal > 0 ? (fCal / totalMacroCal) * 360 : 0;
+  const hasMacros = totalMacroCal > 0;
+
+  // --- СТИЛИ MD3 ---
+  const cardStyle: React.CSSProperties = {
+    background: md3.surface,
+    padding: '2rem',
+    borderRadius: md3.radius,
+    border: `1px solid ${md3.border}`,
+    boxShadow: '0 8px 24px rgba(56, 102, 65, 0.04)',
+  };
+
+  const inputStyle: React.CSSProperties = {
+    width: '100%',
+    padding: '0.8rem 1rem',
+    borderRadius: '12px',
+    border: `1px solid ${md3.border}`,
+    background: md3.bg,
+    color: md3.textMain,
+    fontSize: '0.95rem',
+    outline: 'none',
+    boxSizing: 'border-box',
+    fontFamily: 'inherit',
+  };
+
+  const primaryButtonStyle: React.CSSProperties = {
+    background: md3.primary,
+    color: md3.onPrimary,
+    padding: '0.8rem 1.5rem',
+    borderRadius: '12px',
+    border: 'none',
+    fontWeight: 600,
+    fontSize: '0.95rem',
+    cursor: 'pointer',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: '0.5rem',
+    transition: 'opacity 0.2s',
+  };
+
+  const labelStyle: React.CSSProperties = {
+    display: 'block',
+    fontSize: '0.8rem',
+    fontWeight: 600,
+    marginBottom: '0.4rem',
+    color: md3.textMuted,
+  };
+
+  return (
+    <div style={{ width: '100%', background: md3.bg, padding: '1rem', borderRadius: '36px' }}>
+      
+      {/* ШАПКА */}
+      <div style={{ marginBottom: '2rem', padding: '0 1rem' }}>
+        <h1 style={{ margin: '0 0 0.5rem 0', fontSize: '2rem', color: md3.textMain, fontWeight: 700 }}>
+          🍽️ Питание и рецепты
+        </h1>
+        <p style={{ margin: 0, color: md3.textMuted, fontSize: '1rem' }}>
+          Веди дневник питания, следи за водой и находи новые блюда
+        </p>
+      </div>
+
+      {/* Segmented Tabs */}
+      <div style={{ 
+        display: 'flex', 
+        gap: '0.5rem', 
+        marginBottom: '2rem', 
+        background: md3.surface, 
+        padding: '0.5rem', 
+        borderRadius: '20px', 
+        border: `1px solid ${md3.border}`,
+        width: 'fit-content',
+        margin: '0 auto 2rem auto'
+      }}>
+        {[
+          { id: 'diary', label: '🍽️ Дневник' },
+          { id: 'water', label: '💧 Вода' },
+          { id: 'recipes', label: '📖 Рецепты' }
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            onClick={() => setActiveSubTab(tab.id as any)}
+            style={{
+              padding: '0.6rem 1.5rem',
+              borderRadius: '16px',
+              border: 'none',
+              fontWeight: 600,
+              fontSize: '0.9rem',
+              cursor: 'pointer',
+              transition: 'all 0.2s',
+              background: activeSubTab === tab.id ? md3.primary : 'transparent',
+              color: activeSubTab === tab.id ? md3.onPrimary : md3.textMuted,
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* =========================================================
+          1. ДНЕВНИК ПИТАНИЯ
+         ========================================================= */}
+      {activeSubTab === 'diary' && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: '1.5rem' }}>
+          
+          {/* ЛЕВАЯ КОЛОНКА: КОНСТРУКТОР (8 колонок) */}
+          <div style={{ gridColumn: 'span 8', ...cardStyle }}>
+            <h3 style={{ margin: '0 0 1.5rem 0', color: md3.textMain, fontSize: '1.4rem', fontWeight: 700 }}>Конструктор блюда</h3>
+
+            <div style={{ marginBottom: '1.5rem' }}>
+              <label style={labelStyle}>Название приёма пищи</label>
+              <input
+                type="text"
+                value={dishTitle}
+                onChange={(e) => setDishTitle(e.target.value)}
+                placeholder="Например: Завтрак (омлет с кашей)"
+                style={inputStyle}
+              />
+            </div>
+
+            {/* БЛОК ДОБАВЛЕНИЯ ИНГРЕДИЕНТА */}
+            <div style={{ background: md3.bg, padding: '1.5rem', borderRadius: '16px', marginBottom: '1.5rem', border: `1px solid ${md3.border}` }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+                <h4 style={{ margin: 0, fontSize: '1rem', color: md3.textMain, fontWeight: 600 }}>Ингредиенты</h4>
+                <button
+                  type="button"
+                  onClick={() => setShowAddCustomModal(true)}
+                  style={{ background: md3.primaryContainer, color: md3.primary, border: 'none', padding: '0.4rem 0.8rem', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  + Свой продукт
+                </button>
+              </div>
+
+              <div style={{ position: 'relative', marginBottom: '1rem' }}>
+                <input
+                  type="text"
+                  value={productInput}
+                  onChange={(e) => {
+                    setProductInput(e.target.value);
+                    setShowSuggestions(true);
+                  }}
+                  placeholder="Поиск продукта (например: яйцо, овсянка)..."
+                  style={inputStyle}
+                />
+                {isSearching && <div style={{ fontSize: '0.8rem', color: md3.primary, marginTop: '0.4rem', fontWeight: 500 }}>🔍 Поиск...</div>}
+
+                {showSuggestions && suggestions.length > 0 && (
+                  <div style={{
+                    position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 20,
+                    background: md3.surface, border: `1px solid ${md3.border}`, borderRadius: '12px',
+                    boxShadow: '0 10px 30px rgba(0,0,0,0.1)', maxHeight: '220px', overflowY: 'auto', marginTop: '0.5rem'
+                  }}>
+                    {suggestions.map((item) => (
+                      <div
+                        key={item.code}
+                        onClick={() => handleSelectSuggestion(item)}
+                        style={{ padding: '0.8rem 1rem', borderBottom: `1px solid ${md3.border}`, cursor: 'pointer', transition: 'background 0.2s' }}
+                        onMouseEnter={(e) => e.currentTarget.style.background = md3.bg}
+                        onMouseLeave={(e) => e.currentTarget.style.background = 'transparent'}
+                      >
+                        <div style={{ fontWeight: 600, fontSize: '0.9rem', color: md3.textMain }}>{item.title} {item.brands && `(${item.brands})`}</div>
+                        <div style={{ fontSize: '0.8rem', color: md3.textMuted, marginTop: '0.2rem' }}>
+                          {item.calories} ккал • Б:{item.proteins} • Ж:{item.fats} • У:{item.carbs}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr auto', gap: '1rem', alignItems: 'end' }}>
+                <div>
+                  <label style={{ ...labelStyle, fontSize: '0.75rem' }}>Вес (г)</label>
+                  <input
+                    type="number"
+                    value={currentWeight}
+                    onChange={(e) => setCurrentWeight(e.target.value)}
+                    min="1"
+                    style={inputStyle}
+                  />
+                </div>
+                <div>
+                  <label style={{ ...labelStyle, fontSize: '0.75rem' }}>Обработка</label>
+                  <select
+                    value={currentMethod}
+                    onChange={(e) => setCurrentMethod(e.target.value)}
+                    style={{ ...inputStyle, cursor: 'pointer' }}
+                  >
+                    {COOKING_METHODS.map((m) => (
+                      <option key={m.label} value={m.label}>{m.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddIngredient}
+                  style={{ ...primaryButtonStyle, height: '42px', padding: '0 1.2rem' }}
+                >
+                  Добавить
+                </button>
+              </div>
+            </div>
+
+            {/* СПИСОК ИНГРЕДИЕНТОВ */}
+            {ingredients.length > 0 && (
+              <div style={{ marginBottom: '1.5rem' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  {ingredients.map((ing) => (
+                    <div key={ing.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.8rem 1rem', background: md3.bg, borderRadius: '12px' }}>
+                      <div>
+                        <strong style={{ color: md3.textMain, fontSize: '0.95rem' }}>{ing.title}</strong>
+                        <div style={{ fontSize: '0.8rem', color: md3.textMuted, marginTop: '0.2rem' }}>
+                          {ing.weightG} г • {ing.cookingMethod} • <span style={{ color: md3.primary, fontWeight: 600 }}>{ing.calories} ккал</span>
+                        </div>
+                      </div>
+                      <button onClick={() => handleRemoveIngredient(ing.id)} style={{ background: 'transparent', color: '#d97706', border: 'none', cursor: 'pointer', fontSize: '1.2rem' }}>
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div style={{ background: md3.primaryContainer, padding: '1rem', borderRadius: '12px', marginTop: '1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <span style={{ color: md3.primary, fontWeight: 700 }}>Итого в блюде:</span>
+                  <span style={{ color: md3.primary, fontWeight: 700, fontSize: '1.1rem' }}>
+                    {totalDishCalories} ккал <span style={{ fontSize: '0.85rem', opacity: 0.85 }}>(Б: {totalDishProteins.toFixed(1)} • Ж: {totalDishFats.toFixed(1)} • У: {totalDishCarbs.toFixed(1)})</span>
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* ЧЕКБОКСЫ */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', marginBottom: '1.5rem', padding: '1rem', background: md3.bg, borderRadius: '12px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', cursor: 'pointer', fontSize: '0.9rem', color: md3.textMain }}>
+                <input type="checkbox" checked={saveToMyDishes} onChange={(e) => setSaveToMyDishes(e.target.checked)} style={{ width: '18px', height: '18px', accentColor: md3.primary }} />
+                Сохранить в <strong>«Мои блюда»</strong>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.8rem', cursor: 'pointer', fontSize: '0.9rem', color: md3.textMain }}>
+                <input type="checkbox" checked={publishAsRecipe} onChange={(e) => setPublishAsRecipe(e.target.checked)} style={{ width: '18px', height: '18px', accentColor: md3.primary }} />
+                Опубликовать как <strong>рецепт</strong>
+              </label>
+
+              {publishAsRecipe && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem', marginTop: '0.5rem', paddingLeft: '1.8rem' }}>
+                  <div style={{ display: 'flex', gap: '0.8rem', flexWrap: 'wrap' }}>
+                    <select value={recipeCategory} onChange={(e) => setRecipeCategory(e.target.value)} style={{ ...inputStyle, flex: 1, minWidth: '140px' }}>
+                      <option value="Завтраки">Завтраки</option>
+                      <option value="Обеды">Обеды</option>
+                      <option value="Ужины">Ужины</option>
+                      <option value="Перекусы">Перекусы</option>
+                    </select>
+                    <input type="url" value={recipeImageUrl} onChange={(e) => setRecipeImageUrl(e.target.value)} placeholder="Ссылка на фото" style={{ ...inputStyle, flex: 2, minWidth: '180px' }} />
+                  </div>
+                  <input type="text" value={recipeDescription} onChange={(e) => setRecipeDescription(e.target.value)} placeholder="Описание рецепта..." style={inputStyle} />
+                </div>
+              )}
+            </div>
+
+            {statusMsg && <div style={{ padding: '1rem', marginBottom: '1rem', borderRadius: '12px', background: '#dcfce7', color: '#166534', fontSize: '0.9rem', fontWeight: 500 }}>{statusMsg}</div>}
+
+            <button
+              onClick={handleSaveCompleteDish}
+              disabled={loading || ingredients.length === 0 || !dishTitle.trim()}
+              style={{ ...primaryButtonStyle, width: '100%', padding: '1rem', opacity: (ingredients.length === 0 || !dishTitle.trim()) ? 0.6 : 1 }}
+            >
+              {loading ? 'Сохранение...' : 'Записать в дневник ✅'}
+            </button>
+          </div>
+
+          {/* ПРАВАЯ КОЛОНКА: КРУГ «СЕГОДНЯ» (4 колонки) */}
+          <div style={{ gridColumn: 'span 4', display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+            
+            {/* БОЛЬШОЙ ДОНАТ С КАЛОРИЯМИ И БЖУ */}
+            <div style={{ 
+              ...cardStyle, 
+              background: `linear-gradient(135deg, ${md3.surface} 0%, ${md3.primaryContainer} 150%)`,
+              textAlign: 'center',
+            }}>
+              <h3 style={{ margin: '0 0 1.5rem 0', color: md3.textMain, fontSize: '1.1rem', fontWeight: 700 }}>
+                Сегодня
+              </h3>
+
+              <div style={{
+                width: '200px', 
+                height: '200px', 
+                borderRadius: '50%', 
+                background: hasMacros 
+                  ? `conic-gradient(${md3.primary} 0deg ${bDeg}deg, #d97706 ${bDeg}deg ${bDeg + fDeg}deg, #4d7c0f ${bDeg + fDeg}deg 360deg)`
+                  : md3.surfaceVariant,
+                display: 'flex', 
+                alignItems: 'center', 
+                justifyContent: 'center',
+                boxShadow: '0 15px 35px rgba(56, 102, 65, 0.15)',
+                margin: '0 auto 1.5rem auto',
+              }}>
+                <div style={{ 
+                  width: '170px', 
+                  height: '170px', 
+                  background: md3.surface, 
+                  borderRadius: '50%', 
+                  display: 'flex', 
+                  flexDirection: 'column', 
+                  alignItems: 'center', 
+                  justifyContent: 'center',
+                  boxShadow: 'inset 0 4px 10px rgba(0,0,0,0.05)',
+                }}>
+                  <span style={{ fontSize: '2rem', fontWeight: 800, color: md3.textMain, lineHeight: 1.1 }}>
+                    {totalCaloriesToday}
+                  </span>
+                  <span style={{ fontSize: '0.8rem', color: md3.textMuted, fontWeight: 500, marginTop: '0.2rem' }}>
+                    ккал съедено
+                  </span>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', textAlign: 'left' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0.9rem', background: md3.surface, borderRadius: '10px', border: `1px solid ${md3.border}` }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: md3.primary }} />
+                    <span style={{ fontSize: '0.85rem', color: md3.textMain, fontWeight: 600 }}>Белки</span>
+                  </div>
+                  <strong style={{ fontSize: '0.85rem', color: md3.textMain }}>{totalProtein.toFixed(0)} г</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0.9rem', background: md3.surface, borderRadius: '10px', border: `1px solid ${md3.border}` }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#d97706' }} />
+                    <span style={{ fontSize: '0.85rem', color: md3.textMain, fontWeight: 600 }}>Жиры</span>
+                  </div>
+                  <strong style={{ fontSize: '0.85rem', color: md3.textMain }}>{totalFat.toFixed(0)} г</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0.9rem', background: md3.surface, borderRadius: '10px', border: `1px solid ${md3.border}` }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#4d7c0f' }} />
+                    <span style={{ fontSize: '0.85rem', color: md3.textMain, fontWeight: 600 }}>Углеводы</span>
+                  </div>
+                  <strong style={{ fontSize: '0.85rem', color: md3.textMain }}>{totalCarbs.toFixed(0)} г</strong>
+                </div>
+              </div>
+            </div>
+
+            {/* КРАТКАЯ СВОДКА */}
+            <div style={{ ...cardStyle, background: md3.surface }}>
+              <h4 style={{ margin: '0 0 1rem 0', color: md3.textMain, fontSize: '0.95rem', fontWeight: 700 }}>
+                Итоги дня
+              </h4>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.85rem', color: md3.textMuted }}>Приёмов пищи</span>
+                  <strong style={{ color: md3.textMain, fontSize: '0.9rem' }}>{foodLogs.length}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '0.85rem', color: md3.textMuted }}>Вода</span>
+                  <strong style={{ color: '#3b82f6', fontSize: '0.9rem' }}>{totalWater} / {waterTarget} мл</strong>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          {/* ИСТОРИЯ ПРИЁМОВ ПИЩИ (12 колонок) */}
+          <div style={{ gridColumn: 'span 12', ...cardStyle }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.3rem', fontWeight: 700 }}>
+                Съедено сегодня
+              </h3>
+              <span style={{ 
+                fontSize: '0.8rem', 
+                color: md3.textMuted, 
+                background: md3.surfaceVariant, 
+                padding: '0.4rem 0.8rem', 
+                borderRadius: '8px',
+                fontWeight: 500,
+              }}>
+                Приёмов: {foodLogs.length}
+              </span>
+            </div>
+
+            {foodLogs.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '3rem 2rem', background: md3.bg, borderRadius: '16px' }}>
+                <div style={{ fontSize: '2.5rem', marginBottom: '0.5rem' }}>🍽️</div>
+                <p style={{ color: md3.textMuted, fontSize: '0.95rem', margin: 0 }}>
+                  Пока ничего не добавлено. Собери первое блюдо слева ☝️
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem' }}>
+                {foodLogs.map((log, index) => (
+                  <div 
+                    key={log.id} 
+                    style={{ 
+                      padding: '1.5rem', 
+                      background: index === 0 ? md3.primaryContainer : md3.bg, 
+                      borderRadius: '20px', 
+                      border: `1px solid ${index === 0 ? md3.primary : md3.border}`,
+                      position: 'relative',
+                    }}
+                  >
+                    {index === 0 && (
+                      <div style={{ 
+                        position: 'absolute', 
+                        top: '-10px', 
+                        right: '15px', 
+                        background: md3.primary, 
+                        color: md3.onPrimary, 
+                        fontSize: '0.7rem', 
+                        padding: '0.25rem 0.7rem', 
+                        borderRadius: '10px', 
+                        fontWeight: 700,
+                      }}>
+                        Последнее
+                      </div>
+                    )}
+                    
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.8rem' }}>
+                      <div style={{ flex: 1 }}>
+                        <h4 style={{ margin: '0 0 0.3rem 0', color: md3.textMain, fontSize: '1rem', fontWeight: 700 }}>
+                          {log.product_name}
+                        </h4>
+                        <span style={{ fontSize: '0.8rem', color: md3.textMuted }}>
+                          {log.weight_g} г
+                        </span>
+                      </div>
+                      <button 
+                        onClick={() => handleDeleteLog(log.id)}
+                        style={{ 
+                          background: 'transparent', 
+                          border: 'none', 
+                          cursor: 'pointer', 
+                          fontSize: '1rem',
+                          opacity: 0.6,
+                        }}
+                        title="Удалить"
+                      >
+                        🗑️
+                      </button>
+                    </div>
+                    
+                    <div style={{ 
+                      fontSize: '1.3rem', 
+                      fontWeight: 800, 
+                      color: md3.textMain, 
+                      marginBottom: '0.8rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                    }}>
+                      <span style={{ color: '#d97706', fontSize: '1rem' }}>🔥</span>
+                      {log.calories} <span style={{ fontSize: '0.85rem', color: md3.textMuted, fontWeight: 500 }}>ккал</span>
+                    </div>
+                    
+                    <div style={{ 
+                      display: 'flex', 
+                      gap: '0.8rem', 
+                      fontSize: '0.8rem', 
+                      color: md3.textMuted,
+                      padding: '0.6rem 0 0 0',
+                      borderTop: `1px solid ${md3.border}`,
+                    }}>
+                      <span>Б: <strong style={{ color: md3.textMain }}>{log.proteins}</strong></span>
+                      <span>Ж: <strong style={{ color: md3.textMain }}>{log.fats}</strong></span>
+                      <span>У: <strong style={{ color: md3.textMain }}>{log.carbs}</strong></span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+        </div>
+      )}
+
+      {/* МОДАЛЬНОЕ ОКНО ДОБАВЛЕНИЯ СВОЕГО ПРОДУКТА */}
+      {showAddCustomModal && (
+        <div style={{
+          position: 'fixed', inset: 0, background: 'rgba(30, 37, 30, 0.4)', zIndex: 50,
+          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem', backdropFilter: 'blur(4px)'
+        }}>
+          <div style={{ background: md3.surface, padding: '2.5rem', borderRadius: '24px', width: '100%', maxWidth: '450px', boxShadow: '0 20px 40px rgba(0,0,0,0.1)' }}>
+            <h3 style={{ margin: '0 0 0.5rem 0', color: md3.textMain, fontSize: '1.4rem', fontWeight: 700 }}>➕ Свой продукт</h3>
+            <p style={{ fontSize: '0.85rem', color: md3.textMuted, marginBottom: '1.5rem' }}>Укажи КБЖУ на 100 грамм продукта.</p>
+
+            <form onSubmit={handleSaveCustomProduct} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div>
+                <label style={labelStyle}>Название</label>
+                <input type="text" value={customTitle} onChange={(e) => setCustomTitle(e.target.value)} required placeholder="Например: Домашний блинчик" style={inputStyle} />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '1rem' }}>
+                <div>
+                  <label style={labelStyle}>Калории (ккал)</label>
+                  <input type="number" step="0.1" value={customKcal} onChange={(e) => setCustomKcal(e.target.value)} required placeholder="200" style={inputStyle} />
+                </div>
+                <div>
+                  <label style={labelStyle}>Белки (г)</label>
+                  <input type="number" step="0.1" value={customProt} onChange={(e) => setCustomProt(e.target.value)} placeholder="10" style={inputStyle} />
+                </div>
+                <div>
+                  <label style={labelStyle}>Жиры (г)</label>
+                  <input type="number" step="0.1" value={customFat} onChange={(e) => setCustomFat(e.target.value)} placeholder="5" style={inputStyle} />
+                </div>
+                <div>
+                  <label style={labelStyle}>Углеводы (г)</label>
+                  <input type="number" step="0.1" value={customCarb} onChange={(e) => setCustomCarb(e.target.value)} placeholder="25" style={inputStyle} />
+                </div>
+              </div>
+
+              {customMsg && <div style={{ color: '#b91c1c', fontSize: '0.85rem', fontWeight: 500 }}>{customMsg}</div>}
+
+              <div style={{ display: 'flex', gap: '1rem', marginTop: '1rem' }}>
+                <button type="button" onClick={() => setShowAddCustomModal(false)} style={{ flex: 1, padding: '0.8rem', background: md3.bg, color: md3.textMain, border: 'none', borderRadius: '12px', fontWeight: 600, cursor: 'pointer' }}>
+                  Отмена
+                </button>
+                <button type="submit" style={{ ...primaryButtonStyle, flex: 1 }}>
+                  Сохранить
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          2. УЧЁТ ВОДЫ
+         ========================================================= */}
+      {activeSubTab === 'water' && (
+        <div style={{ ...cardStyle, maxWidth: '600px', margin: '0 auto', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '3rem 2rem' }}>
+          <h3 style={{ margin: '0 0 0.5rem 0', color: md3.textMain, fontSize: '1.6rem', fontWeight: 700 }}>💧 Водный баланс</h3>
+          <p style={{ color: md3.textMuted, fontSize: '0.95rem', marginBottom: '2rem' }}>Твоя норма: {waterTarget} мл в день</p>
+          
+          <div style={{
+            width: '240px', height: '240px', borderRadius: '50%', 
+            background: `conic-gradient(${md3.primary} ${waterPercent * 3.6}deg, ${md3.surfaceVariant} 0deg)`,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            boxShadow: '0 15px 35px rgba(56, 102, 65, 0.15)', marginBottom: '2rem'
+          }}>
+            <div style={{ 
+              width: '210px', height: '210px', background: md3.surface, borderRadius: '50%', 
+              display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+              boxShadow: 'inset 0 4px 10px rgba(0,0,0,0.05)'
+            }}>
+              <span style={{ fontSize: '2.5rem', fontWeight: 800, color: md3.textMain }}>{waterPercent}%</span>
+              <span style={{ fontSize: '1rem', color: md3.textMuted, fontWeight: 500 }}>{totalWater} мл</span>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', justifyContent: 'center' }}>
+            <button onClick={() => handleAddWater(200)} style={{ ...primaryButtonStyle, borderRadius: '50px', padding: '0.8rem 2rem' }}>+ 200 мл</button>
+            <button onClick={() => handleAddWater(250)} style={{ ...primaryButtonStyle, borderRadius: '50px', padding: '0.8rem 2rem' }}>+ 250 мл</button>
+            <button onClick={() => handleAddWater(500)} style={{ ...primaryButtonStyle, borderRadius: '50px', padding: '0.8rem 2rem' }}>+ 500 мл</button>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================
+          3. РЕЦЕПТЫ И «МОИ БЛЮДА»
+         ========================================================= */}
+      {activeSubTab === 'recipes' && (
+        <div style={{ ...cardStyle }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem', flexWrap: 'wrap', gap: '1rem' }}>
+            <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.4rem', fontWeight: 700 }}>📖 Коллекция рецептов</h3>
+            
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              {RECIPE_CATEGORIES.map((cat) => (
+                <button
+                  key={cat}
+                  onClick={() => setSelectedCategory(cat)}
+                  style={{
+                    padding: '0.5rem 1.2rem',
+                    borderRadius: '20px',
+                    border: `1px solid ${selectedCategory === cat ? md3.primary : md3.border}`,
+                    cursor: 'pointer',
+                    fontWeight: 600,
+                    fontSize: '0.85rem',
+                    background: selectedCategory === cat ? md3.primary : md3.surface,
+                    color: selectedCategory === cat ? md3.onPrimary : md3.textMuted,
+                    transition: 'all 0.2s'
+                  }}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredRecipes.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '3rem', background: md3.bg, borderRadius: '16px' }}>
+              <p style={{ color: md3.textMuted, fontSize: '0.95rem', margin: 0 }}>В этой категории пока нет блюд.</p>
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1.5rem' }}>
+              {filteredRecipes.map((recipe) => {
+                const isSaved = savedRecipeIds.includes(recipe.id);
+                const isMyRecipe = recipe.author_id === userId;
+                return (
+                  <div key={recipe.id} style={{ border: `1px solid ${md3.border}`, borderRadius: '20px', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: md3.surface, transition: 'transform 0.2s', boxShadow: '0 4px 12px rgba(0,0,0,0.02)' }}>
+                    {recipe.image_url ? (
+                      <img src={recipe.image_url} alt={recipe.title} style={{ width: '100%', height: '180px', objectFit: 'cover' }} />
+                    ) : (
+                      <div style={{ width: '100%', height: '140px', background: md3.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '2.5rem' }}>🍽️</div>
+                    )}
+                    <div style={{ padding: '1.2rem', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                      <div>
+                        <span style={{ fontSize: '0.75rem', background: md3.primaryContainer, color: md3.primary, padding: '0.3rem 0.8rem', borderRadius: '12px', fontWeight: 700, display: 'inline-block', marginBottom: '0.8rem' }}>
+                          {recipe.category}
+                        </span>
+                        <h4 style={{ margin: '0 0 0.5rem 0', color: md3.textMain, fontSize: '1.1rem', fontWeight: 700 }}>{recipe.title}</h4>
+                        <p style={{ fontSize: '0.85rem', color: md3.textMuted, margin: '0 0 1rem 0', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                          {recipe.cooking_method || 'Вкусный и полезный рецепт'}
+                        </p>
+                      </div>
+
+                      <div>
+                        <div style={{ fontSize: '0.95rem', fontWeight: 700, color: md3.textMain, marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <span style={{ color: '#d97706' }}>🔥</span> {recipe.total_calories} ккал
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                          <button onClick={() => handleEatRecipe(recipe)} style={{ flex: 1, padding: '0.6rem', background: md3.primary, color: md3.onPrimary, border: 'none', borderRadius: '10px', fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer' }}>
+                            + В дневник
+                          </button>
+                          
+                          {!isMyRecipe && (
+                            <button onClick={() => toggleSaveRecipe(recipe.id)} style={{ width: '38px', height: '38px', background: isSaved ? '#fef3c7' : md3.bg, color: isSaved ? '#d97706' : md3.textMuted, border: `1px solid ${md3.border}`, borderRadius: '10px', fontSize: '1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                              {isSaved ? '★' : '☆'}
+                            </button>
+                          )}
+
+                          {isMyRecipe && (
+                            <button onClick={() => handleDeleteRecipe(recipe.id)} style={{ width: '38px', height: '38px', background: '#fee2e2', color: '#b91c1c', border: 'none', borderRadius: '10px', fontSize: '1rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                              🗑️
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+    </div>
+  );
+}

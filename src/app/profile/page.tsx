@@ -119,17 +119,13 @@ export default function ProfilePage() {
     let isMounted = true;
 
     const resolveActiveUser = async () => {
-      const { data: authData } = await supabase.auth.getUser();
-      const authUid = authData?.user?.id || null;
       const savedId = localStorage.getItem('embody_user_id');
-      const activeUid = authUid || savedId;
 
       if (!isMounted) return;
 
-      if (activeUid) {
-        localStorage.setItem('embody_user_id', activeUid);
-        setUserId(activeUid);
-        await loadProfileData(activeUid);
+      if (savedId) {
+        setUserId(savedId);
+        await loadProfileData(savedId);
       } else {
         setUserId(null);
         resetStateForSession();
@@ -138,23 +134,8 @@ export default function ProfilePage() {
 
     resolveActiveUser();
 
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-      const nextUid = session?.user?.id || localStorage.getItem('embody_user_id');
-      if (!isMounted) return;
-
-      if (nextUid) {
-        localStorage.setItem('embody_user_id', nextUid);
-        setUserId(nextUid);
-        loadProfileData(nextUid);
-      } else {
-        setUserId(null);
-        resetStateForSession();
-      }
-    });
-
     return () => {
       isMounted = false;
-      authListener.subscription.unsubscribe();
     };
   }, [loadProfileData, resetStateForSession]);
 
@@ -249,14 +230,51 @@ export default function ProfilePage() {
 
   const handleChangePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPasswordMsg('');
+
+    if (!userId) {
+      setPasswordMsg('Не найден активный пользователь.');
+      return;
+    }
+
+    if (!oldPassword || !newPassword) {
+      setPasswordMsg('Заполните старый и новый пароль.');
+      return;
+    }
+
+    if (newPassword.length < 4) {
+      setPasswordMsg('Новый пароль должен быть не короче 4 символов.');
+      return;
+    }
+
     if (newPassword !== confirmPassword) {
       setPasswordMsg('Новые пароли не совпадают!');
       return;
     }
 
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
-    if (error) {
-      setPasswordMsg(`Ошибка: ${error.message}`);
+    const { data: currentUser, error: fetchErr } = await supabase
+      .from('users')
+      .select('id, password')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (fetchErr || !currentUser) {
+      setPasswordMsg(`Ошибка проверки аккаунта: ${fetchErr?.message || 'пользователь не найден'}`);
+      return;
+    }
+
+    if (currentUser.password !== oldPassword) {
+      setPasswordMsg('Неверный старый пароль!');
+      return;
+    }
+
+    const { error: updateErr } = await supabase
+      .from('users')
+      .update({ password: newPassword })
+      .eq('id', userId);
+
+    if (updateErr) {
+      setPasswordMsg(`Ошибка обновления пароля: ${updateErr.message}`);
     } else {
       setPasswordMsg('Пароль успешно изменен! ✅');
       setTimeout(() => {
@@ -270,7 +288,6 @@ export default function ProfilePage() {
   };
 
   const handleLogout = async () => {
-    await supabase.auth.signOut();
     localStorage.removeItem('embody_user_id');
     setUserId(null);
     resetStateForSession();

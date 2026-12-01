@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { md3 } from '@/components/ui/MD3Theme';
 
@@ -31,6 +31,10 @@ const MOOD_OPTIONS = [
   { rating: 10, emoji: '🔥', label: 'Отлично' },
 ];
 
+function getTodayDateString() {
+  return new Date().toISOString().split('T')[0];
+}
+
 export default function WellnessPage() {
   const [userId, setUserId] = useState<string | null>(null);
 
@@ -43,41 +47,87 @@ export default function WellnessPage() {
 
   const [logs, setLogs] = useState<WellnessLog[]>([]);
   const [statusMsg, setStatusMsg] = useState<string>('');
+  const [errorMsg, setErrorMsg] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
 
-  useEffect(() => {
-    const savedId = localStorage.getItem('embody_user_id');
-    if (savedId) {
-      setUserId(savedId);
-      loadLogs(savedId);
-    }
+  const resetWellnessState = useCallback(() => {
+    setSelectedFeeling('⚡');
+    setFeelingNote('Энергично');
+    setMoodRating(8);
+    setMoodEmoji('😊');
+    setSupplements('');
+    setNote('');
+    setLogs([]);
+    setStatusMsg('');
+    setErrorMsg('');
   }, []);
 
-  const loadLogs = async (uid: string) => {
-    const { data } = await supabase
+  const loadLogs = useCallback(async (uid: string) => {
+    const { data, error } = await supabase
       .from('wellness_logs')
       .select('*')
       .eq('user_id', uid)
       .order('logged_at', { ascending: false });
 
-    if (data) setLogs(data);
-  };
+    if (error) {
+      setErrorMsg(`Ошибка загрузки истории самочувствия: ${error.message}`);
+    } else {
+      const list = data ?? [];
+      setLogs(list);
+
+      const today = getTodayDateString();
+      const todayEntry = list.find((item) => item.logged_at === today);
+      if (todayEntry) {
+        setSelectedFeeling(todayEntry.feeling_emoji || '⚡');
+        setFeelingNote(todayEntry.feeling_note || 'Энергично');
+        const safeRating = Math.min(10, Math.max(1, Number(todayEntry.mood_rating) || 8));
+        setMoodRating(safeRating);
+        setMoodEmoji(todayEntry.mood_emoji || '😊');
+        setSupplements(todayEntry.supplements_taken || '');
+        setNote(todayEntry.note || '');
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const savedId = localStorage.getItem('embody_user_id');
+    resetWellnessState();
+
+    if (savedId) {
+      setUserId(savedId);
+      loadLogs(savedId);
+    } else {
+      setUserId(null);
+    }
+  }, [loadLogs, resetWellnessState]);
 
   const handleSaveWellness = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userId) return;
+    if (!userId) {
+      setErrorMsg('Не найден активный профиль пользователя.');
+      return;
+    }
+
+    const clampedRating = Math.min(10, Math.max(1, Math.round(Number(moodRating) || 8)));
 
     setLoading(true);
     setStatusMsg('');
+    setErrorMsg('');
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = getTodayDateString();
 
-    const { data: existing } = await supabase
+    const { data: existing, error: findErr } = await supabase
       .from('wellness_logs')
       .select('id')
       .eq('user_id', userId)
       .eq('logged_at', today)
-      .single();
+      .maybeSingle();
+
+    if (findErr) {
+      setErrorMsg(`Ошибка проверки записи за сегодня: ${findErr.message}`);
+      setLoading(false);
+      return;
+    }
 
     let error = null;
 
@@ -87,34 +137,35 @@ export default function WellnessPage() {
         .update({
           feeling_emoji: selectedFeeling,
           feeling_note: feelingNote,
-          mood_rating: moodRating,
+          mood_rating: clampedRating,
           mood_emoji: moodEmoji,
           supplements_taken: supplements.trim() || null,
           note: note.trim() || null,
         })
-        .eq('id', existing.id);
+        .eq('id', existing.id)
+        .eq('user_id', userId);
       error = res.error;
     } else {
-      const res = await supabase
-        .from('wellness_logs')
-        .insert([{
+      const res = await supabase.from('wellness_logs').insert([
+        {
           user_id: userId,
           feeling_emoji: selectedFeeling,
           feeling_note: feelingNote,
-          mood_rating: moodRating,
+          mood_rating: clampedRating,
           mood_emoji: moodEmoji,
           supplements_taken: supplements.trim() || null,
           note: note.trim() || null,
           logged_at: today,
-        }]);
+        },
+      ]);
       error = res.error;
     }
 
     if (error) {
-      setStatusMsg(`Ошибка сохранения: ${error.message}`);
+      setErrorMsg(`Ошибка сохранения: ${error.message}`);
     } else {
       setStatusMsg('Дневник самочувствия успешно сохранен! ✅');
-      loadLogs(userId);
+      await loadLogs(userId);
     }
     setLoading(false);
   };
@@ -166,14 +217,21 @@ export default function WellnessPage() {
     color: md3.textMain,
   };
 
-  const moodPercent = (moodRating / 10) * 100;
+  const safeMoodRating = Math.min(10, Math.max(1, Number(moodRating) || 8));
+  const moodPercent = (safeMoodRating / 10) * 100;
 
   return (
     <div
       className="embody-wellness-wrapper"
-      style={{ width: '100%', maxWidth: '100%', boxSizing: 'border-box', background: md3.bg, padding: '1rem', borderRadius: '36px' }}
+      style={{
+        width: '100%',
+        maxWidth: '100%',
+        boxSizing: 'border-box',
+        background: md3.bg,
+        padding: '1rem',
+        borderRadius: '36px',
+      }}
     >
-      {/* ЗАГОЛОВОК */}
       <div style={{ marginBottom: '1.5rem', padding: '0 0.5rem' }}>
         <h1 style={{ margin: '0 0 0.5rem 0', fontSize: '1.85rem', color: md3.textMain, fontWeight: 700 }}>
           🌿 Дневник самочувствия
@@ -183,15 +241,28 @@ export default function WellnessPage() {
         </p>
       </div>
 
-      {/* ОСНОВНАЯ СЕТКА */}
+      {errorMsg && (
+        <div
+          style={{
+            padding: '0.9rem 1.2rem',
+            marginBottom: '1.25rem',
+            borderRadius: '14px',
+            background: '#fee2e2',
+            color: '#b91c1c',
+            fontSize: '0.9rem',
+            fontWeight: 500,
+          }}
+        >
+          {errorMsg}
+        </div>
+      )}
+
       <div
         className="embody-wellness-grid embody-bento-grid"
         style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: '1.5rem', marginBottom: '1.5rem' }}
       >
-        {/* ЛЕВАЯ КОЛОНКА: ФОРМА */}
         <div className="embody-span-8 embody-wellness-card" style={cardStyle}>
           <form onSubmit={handleSaveWellness} style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem' }}>
-            {/* 1. САМОЧУВСТВИЕ */}
             <div>
               <label style={labelStyle}>1. Как вы себя чувствуете физически?</label>
               <div
@@ -223,13 +294,15 @@ export default function WellnessPage() {
                       }}
                     >
                       <span style={{ fontSize: '1.7rem' }}>{item.emoji}</span>
-                      <span style={{
-                        fontSize: '0.78rem',
-                        fontWeight: 600,
-                        color: isSelected ? md3.primary : md3.textMuted,
-                        textAlign: 'center',
-                        lineHeight: 1.2,
-                      }}>
+                      <span
+                        style={{
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          color: isSelected ? md3.primary : md3.textMuted,
+                          textAlign: 'center',
+                          lineHeight: 1.2,
+                        }}
+                      >
                         {item.label}
                       </span>
                     </button>
@@ -238,17 +311,22 @@ export default function WellnessPage() {
               </div>
             </div>
 
-            {/* 2. НАСТРОЕНИЕ */}
             <div>
               <label style={labelStyle}>
-                2. Настроение <span style={{ color: md3.primary, fontWeight: 800 }}>{moodRating}/10</span> {moodEmoji}
+                2. Настроение{' '}
+                <span style={{ color: md3.primary, fontWeight: 800 }}>{safeMoodRating}/10</span> {moodEmoji}
               </label>
               <div
                 className="embody-mood-grid"
-                style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))', gap: '0.7rem', marginBottom: '1.2rem' }}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(90px, 1fr))',
+                  gap: '0.7rem',
+                  marginBottom: '1.2rem',
+                }}
               >
                 {MOOD_OPTIONS.map((item) => {
-                  const isSelected = moodRating === item.rating;
+                  const isSelected = safeMoodRating === item.rating;
                   return (
                     <button
                       type="button"
@@ -272,11 +350,13 @@ export default function WellnessPage() {
                       }}
                     >
                       <span style={{ fontSize: '1.55rem' }}>{item.emoji}</span>
-                      <span style={{
-                        fontSize: '0.75rem',
-                        fontWeight: 600,
-                        color: isSelected ? md3.primary : md3.textMuted
-                      }}>
+                      <span
+                        style={{
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          color: isSelected ? md3.primary : md3.textMuted,
+                        }}
+                      >
                         {item.label}
                       </span>
                     </button>
@@ -288,7 +368,7 @@ export default function WellnessPage() {
                 type="range"
                 min="1"
                 max="10"
-                value={moodRating}
+                value={safeMoodRating}
                 onChange={(e) => {
                   const val = Number(e.target.value);
                   setMoodRating(val);
@@ -306,7 +386,6 @@ export default function WellnessPage() {
               />
             </div>
 
-            {/* 3. ВИТАМИНЫ */}
             <div>
               <label style={labelStyle}>3. Прием витаминов и БАДов</label>
               <input
@@ -318,7 +397,6 @@ export default function WellnessPage() {
               />
             </div>
 
-            {/* 4. ЗАМЕТКИ */}
             <div>
               <label style={labelStyle}>4. Заметки за день</label>
               <textarea
@@ -331,29 +409,30 @@ export default function WellnessPage() {
             </div>
 
             {statusMsg && (
-              <div style={{
-                padding: '1rem',
-                borderRadius: '12px',
-                background: '#dcfce7',
-                color: '#166534',
-                fontSize: '0.9rem',
-                fontWeight: 500
-              }}>
+              <div
+                style={{
+                  padding: '1rem',
+                  borderRadius: '12px',
+                  background: '#dcfce7',
+                  color: '#166534',
+                  fontSize: '0.9rem',
+                  fontWeight: 500,
+                }}
+              >
                 {statusMsg}
               </div>
             )}
 
             <button
               type="submit"
-              disabled={loading}
-              style={{ ...primaryButtonStyle, opacity: loading ? 0.7 : 1 }}
+              disabled={loading || !userId}
+              style={{ ...primaryButtonStyle, opacity: loading || !userId ? 0.7 : 1 }}
             >
               {loading ? 'Сохранение...' : 'Сохранить отметку дня ✅'}
             </button>
           </form>
         </div>
 
-        {/* ПРАВАЯ КОЛОНКА: ВИЗУАЛИЗАЦИЯ */}
         <div className="embody-span-4" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', minWidth: 0 }}>
           <div
             className="embody-wellness-card"
@@ -370,43 +449,49 @@ export default function WellnessPage() {
               Настроение сейчас
             </h3>
 
-            <div style={{
-              width: '170px',
-              height: '170px',
-              borderRadius: '50%',
-              background: `conic-gradient(${md3.primary} ${moodPercent * 3.6}deg, ${md3.surfaceVariant} 0deg)`,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: '0 15px 35px rgba(56, 102, 65, 0.15)',
-              marginBottom: '1.25rem',
-            }}>
-              <div style={{
-                width: '142px',
-                height: '142px',
-                background: md3.surface,
+            <div
+              style={{
+                width: '170px',
+                height: '170px',
                 borderRadius: '50%',
+                background: `conic-gradient(${md3.primary} ${moodPercent * 3.6}deg, ${md3.surfaceVariant} 0deg)`,
                 display: 'flex',
-                flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: 'inset 0 4px 10px rgba(0,0,0,0.05)',
-              }}>
+                boxShadow: '0 15px 35px rgba(56, 102, 65, 0.15)',
+                marginBottom: '1.25rem',
+              }}
+            >
+              <div
+                style={{
+                  width: '142px',
+                  height: '142px',
+                  background: md3.surface,
+                  borderRadius: '50%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: 'inset 0 4px 10px rgba(0,0,0,0.05)',
+                }}
+              >
                 <span style={{ fontSize: '2.7rem', lineHeight: 1 }}>{moodEmoji}</span>
                 <span style={{ fontSize: '1.15rem', fontWeight: 800, color: md3.textMain, marginTop: '0.3rem' }}>
-                  {moodRating}/10
+                  {safeMoodRating}/10
                 </span>
               </div>
             </div>
 
-            <div style={{
-              background: md3.primaryContainer,
-              color: md3.primary,
-              padding: '0.6rem 1.2rem',
-              borderRadius: '20px',
-              fontWeight: 700,
-              fontSize: '0.9rem',
-            }}>
+            <div
+              style={{
+                background: md3.primaryContainer,
+                color: md3.primary,
+                padding: '0.6rem 1.2rem',
+                borderRadius: '20px',
+                fontWeight: 700,
+                fontSize: '0.9rem',
+              }}
+            >
               {selectedFeeling} {feelingNote}
             </div>
           </div>
@@ -416,15 +501,59 @@ export default function WellnessPage() {
               Сегодня
             </h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.8rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', padding: '0.8rem 1rem', background: md3.surface, borderRadius: '12px', border: `1px solid ${md3.border}` }}>
-                <span style={{ fontSize: '0.85rem', color: md3.textMuted, fontWeight: 500, flexShrink: 0 }}>💊 Витамины</span>
-                <strong style={{ color: md3.textMain, fontSize: '0.85rem', textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  padding: '0.8rem 1rem',
+                  background: md3.surface,
+                  borderRadius: '12px',
+                  border: `1px solid ${md3.border}`,
+                }}
+              >
+                <span style={{ fontSize: '0.85rem', color: md3.textMuted, fontWeight: 500, flexShrink: 0 }}>
+                  💊 Витамины
+                </span>
+                <strong
+                  style={{
+                    color: md3.textMain,
+                    fontSize: '0.85rem',
+                    textAlign: 'right',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
                   {supplements || '—'}
                 </strong>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', padding: '0.8rem 1rem', background: md3.surface, borderRadius: '12px', border: `1px solid ${md3.border}` }}>
-                <span style={{ fontSize: '0.85rem', color: md3.textMuted, fontWeight: 500, flexShrink: 0 }}>📝 Заметка</span>
-                <strong style={{ color: md3.textMain, fontSize: '0.85rem', textAlign: 'right', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  padding: '0.8rem 1rem',
+                  background: md3.surface,
+                  borderRadius: '12px',
+                  border: `1px solid ${md3.border}`,
+                }}
+              >
+                <span style={{ fontSize: '0.85rem', color: md3.textMuted, fontWeight: 500, flexShrink: 0 }}>
+                  📝 Заметка
+                </span>
+                <strong
+                  style={{
+                    color: md3.textMain,
+                    fontSize: '0.85rem',
+                    textAlign: 'right',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
                   {note ? 'Есть' : '—'}
                 </strong>
               </div>
@@ -432,31 +561,43 @@ export default function WellnessPage() {
           </div>
         </div>
 
-        {/* ИСТОРИЯ */}
         <div className="embody-span-12 embody-wellness-card" style={cardStyle}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '1.25rem',
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+            }}
+          >
             <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.25rem', fontWeight: 700 }}>
               📅 История самочувствия
             </h3>
-            <span style={{
-              fontSize: '0.8rem',
-              color: md3.textMuted,
-              background: md3.surfaceVariant,
-              padding: '0.4rem 0.8rem',
-              borderRadius: '8px',
-              fontWeight: 500,
-            }}>
+            <span
+              style={{
+                fontSize: '0.8rem',
+                color: md3.textMuted,
+                background: md3.surfaceVariant,
+                padding: '0.4rem 0.8rem',
+                borderRadius: '8px',
+                fontWeight: 500,
+              }}
+            >
               Всего записей: {logs.length}
             </span>
           </div>
 
           {logs.length === 0 ? (
-            <div style={{
-              textAlign: 'center',
-              padding: '2.5rem 1.25rem',
-              background: md3.bg,
-              borderRadius: '16px',
-            }}>
+            <div
+              style={{
+                textAlign: 'center',
+                padding: '2.5rem 1.25rem',
+                background: md3.bg,
+                borderRadius: '16px',
+              }}
+            >
               <div style={{ fontSize: '2.2rem', marginBottom: '0.5rem' }}>📖</div>
               <p style={{ color: md3.textMuted, fontSize: '0.95rem', margin: 0 }}>
                 Пока нет записей. Сохрани первую отметку дня выше ☝️
@@ -479,17 +620,19 @@ export default function WellnessPage() {
                     }}
                   >
                     {isLatest && (
-                      <div style={{
-                        position: 'absolute',
-                        top: '-10px',
-                        right: '15px',
-                        background: md3.primary,
-                        color: md3.onPrimary,
-                        fontSize: '0.7rem',
-                        padding: '0.25rem 0.7rem',
-                        borderRadius: '10px',
-                        fontWeight: 700,
-                      }}>
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: '-10px',
+                          right: '15px',
+                          background: md3.primary,
+                          color: md3.onPrimary,
+                          fontSize: '0.7rem',
+                          padding: '0.25rem 0.7rem',
+                          borderRadius: '10px',
+                          fontWeight: 700,
+                        }}
+                      >
                         Сегодня
                       </div>
                     )}
@@ -499,18 +642,21 @@ export default function WellnessPage() {
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
-                      <div style={{
-                        width: '48px',
-                        height: '48px',
-                        borderRadius: '14px',
-                        background: md3.surface,
-                        border: `1px solid ${md3.border}`,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '1.45rem',
-                        flexShrink: 0,
-                      }} title={log.feeling_note || ''}>
+                      <div
+                        style={{
+                          width: '48px',
+                          height: '48px',
+                          borderRadius: '14px',
+                          background: md3.surface,
+                          border: `1px solid ${md3.border}`,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '1.45rem',
+                          flexShrink: 0,
+                        }}
+                        title={log.feeling_note || ''}
+                      >
                         {log.feeling_emoji || '⚡'}
                       </div>
                       <div>
@@ -522,28 +668,32 @@ export default function WellnessPage() {
                     </div>
 
                     {log.supplements_taken && (
-                      <div style={{
-                        fontSize: '0.82rem',
-                        color: md3.textMain,
-                        marginTop: '0.6rem',
-                        padding: '0.5rem 0.7rem',
-                        background: md3.surface,
-                        borderRadius: '10px',
-                        border: `1px solid ${md3.border}`,
-                        wordBreak: 'break-word',
-                      }}>
+                      <div
+                        style={{
+                          fontSize: '0.82rem',
+                          color: md3.textMain,
+                          marginTop: '0.6rem',
+                          padding: '0.5rem 0.7rem',
+                          background: md3.surface,
+                          borderRadius: '10px',
+                          border: `1px solid ${md3.border}`,
+                          wordBreak: 'break-word',
+                        }}
+                      >
                         💊 {log.supplements_taken}
                       </div>
                     )}
 
                     {log.note && (
-                      <div style={{
-                        fontSize: '0.85rem',
-                        color: md3.textMuted,
-                        marginTop: '0.5rem',
-                        lineHeight: 1.4,
-                        wordBreak: 'break-word',
-                      }}>
+                      <div
+                        style={{
+                          fontSize: '0.85rem',
+                          color: md3.textMuted,
+                          marginTop: '0.5rem',
+                          lineHeight: 1.4,
+                          wordBreak: 'break-word',
+                        }}
+                      >
                         💬 {log.note}
                       </div>
                     )}

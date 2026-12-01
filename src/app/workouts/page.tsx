@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { md3 } from '@/components/ui/MD3Theme';
 
@@ -34,15 +34,35 @@ const ACTIVITY_TYPES = [
 ];
 
 const WORKOUT_CATEGORIES = ['Все', 'Мои тренировки', 'Сохраненные', 'Силовые', 'Кардио', 'Пилатес', 'Йога'];
+const DEFAULT_BURN_TARGET = 500;
+
+function getTodayUtcRange() {
+  const now = new Date();
+  const year = now.getUTCFullYear();
+  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(now.getUTCDate()).padStart(2, '0');
+  const todayStr = `${year}-${month}-${day}`;
+
+  const nextDay = new Date(Date.UTC(year, now.getUTCMonth(), now.getUTCDate() + 1));
+  const nextYear = nextDay.getUTCFullYear();
+  const nextMonth = String(nextDay.getUTCMonth() + 1).padStart(2, '0');
+  const nextDayNum = String(nextDay.getUTCDate()).padStart(2, '0');
+
+  return {
+    startIso: `${todayStr}T00:00:00.000Z`,
+    endIso: `${nextYear}-${nextMonth}-${nextDayNum}T00:00:00.000Z`,
+  };
+}
 
 function useAnimatedNumber(target: number, duration = 650) {
   const [value, setValue] = useState(0);
   const currentRef = useRef(0);
 
   useEffect(() => {
+    const safeTarget = Number.isFinite(target) ? Math.round(target) : 0;
     const start = performance.now();
     const initial = currentRef.current;
-    const diff = target - initial;
+    const diff = safeTarget - initial;
 
     if (diff === 0) return;
 
@@ -50,7 +70,7 @@ function useAnimatedNumber(target: number, duration = 650) {
 
     const tick = (now: number) => {
       const elapsed = now - start;
-      const progress = Math.min(1, elapsed / duration);
+      const progress = Math.min(1, Math.max(0, elapsed / duration));
       const eased = 1 - Math.pow(1 - progress, 3);
       const nextValue = Math.round(initial + diff * eased);
 
@@ -73,8 +93,8 @@ export default function WorkoutsPage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'tracker' | 'catalog'>('tracker');
 
-  const [calorieBurnTarget, setCalorieBurnTarget] = useState<number>(500);
-  const [customTargetInput, setCustomTargetInput] = useState<string>('500');
+  const [calorieBurnTarget, setCalorieBurnTarget] = useState<number>(DEFAULT_BURN_TARGET);
+  const [customTargetInput, setCustomTargetInput] = useState<string>(String(DEFAULT_BURN_TARGET));
 
   const [workoutLogs, setWorkoutLogs] = useState<WorkoutLog[]>([]);
   const [selectedActivity, setSelectedActivity] = useState(ACTIVITY_TYPES[0].label);
@@ -91,79 +111,120 @@ export default function WorkoutsPage() {
   const [workoutImageUrl, setWorkoutImageUrl] = useState('');
   const [workoutYoutubeUrl, setWorkoutYoutubeUrl] = useState('');
   const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    const savedId = localStorage.getItem('embody_user_id');
-    if (savedId) {
-      setUserId(savedId);
-      loadTodayLogs(savedId);
-      loadWorkouts(savedId);
-    }
+  const resetWorkoutsState = useCallback(() => {
+    setCalorieBurnTarget(DEFAULT_BURN_TARGET);
+    setCustomTargetInput(String(DEFAULT_BURN_TARGET));
+    setWorkoutLogs([]);
+    setWorkouts([]);
+    setSavedWorkoutIds([]);
+    setLikedWorkoutIds([]);
+    setStatusMsg('');
+    setErrorMsg('');
   }, []);
 
-  const loadTodayLogs = async (uid: string) => {
-    const today = new Date().toISOString().split('T')[0];
-    const { data } = await supabase
+  const loadTodayLogs = useCallback(async (uid: string) => {
+    const { startIso, endIso } = getTodayUtcRange();
+    const { data, error } = await supabase
       .from('workout_logs')
       .select('*')
       .eq('user_id', uid)
-      .gte('logged_at', `${today}T00:00:00`)
-      .lte('logged_at', `${today}T23:59:59`)
+      .gte('logged_at', startIso)
+      .lt('logged_at', endIso)
       .order('logged_at', { ascending: false });
 
-    if (data) setWorkoutLogs(data);
-  };
+    if (error) {
+      setErrorMsg(`Ошибка загрузки тренировок: ${error.message}`);
+    } else {
+      setWorkoutLogs(data ?? []);
+    }
+  }, []);
 
-  const loadWorkouts = async (uid: string) => {
-    const { data: allWorkouts } = await supabase
+  const loadWorkouts = useCallback(async (uid: string) => {
+    const { data: allWorkouts, error: wErr } = await supabase
       .from('workouts')
       .select('*')
       .order('created_at', { ascending: false });
 
-    if (allWorkouts) setWorkouts(allWorkouts);
+    if (wErr) {
+      setErrorMsg(`Ошибка загрузки каталога: ${wErr.message}`);
+    } else {
+      setWorkouts(allWorkouts ?? []);
+    }
 
-    const { data: saved } = await supabase
+    const { data: saved, error: sErr } = await supabase
       .from('saved_items')
       .select('item_id')
       .eq('user_id', uid)
       .eq('item_type', 'workout');
 
-    if (saved) setSavedWorkoutIds(saved.map((s) => s.item_id));
-  };
+    if (!sErr) {
+      setSavedWorkoutIds((saved ?? []).map((s) => s.item_id));
+    }
+  }, []);
+
+  useEffect(() => {
+    const savedId = localStorage.getItem('embody_user_id');
+    resetWorkoutsState();
+
+    if (savedId) {
+      setUserId(savedId);
+      loadTodayLogs(savedId);
+      loadWorkouts(savedId);
+    } else {
+      setUserId(null);
+    }
+  }, [loadTodayLogs, loadWorkouts, resetWorkoutsState]);
 
   const currentKcalBurn = () => {
     const act = ACTIVITY_TYPES.find((a) => a.label === selectedActivity) || ACTIVITY_TYPES[0];
-    const mins = Number(durationMin) || 0;
-    return act.kcalPerMin * mins;
+    const mins = Math.max(0, Number(durationMin) || 0);
+    return Math.round(act.kcalPerMin * mins);
   };
 
   const handleLogActivity = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!userId) return;
 
-    const mins = Number(durationMin) || 0;
+    const mins = Number(durationMin);
+    if (!Number.isFinite(mins) || mins <= 0 || mins > 1440) {
+      setErrorMsg('Длительность должна быть от 1 до 1440 минут.');
+      return;
+    }
+
+    setErrorMsg('');
     const burned = currentKcalBurn();
 
-    const { error } = await supabase.from('workout_logs').insert([{
-      user_id: userId,
-      activity_type: selectedActivity,
-      duration_minutes: mins,
-      calories_burned: burned,
-    }]);
+    const { error } = await supabase.from('workout_logs').insert([
+      {
+        user_id: userId,
+        activity_type: selectedActivity,
+        duration_minutes: Math.round(mins),
+        calories_burned: burned,
+      },
+    ]);
 
     if (!error) {
-      loadTodayLogs(userId);
+      await loadTodayLogs(userId);
       setDurationMin('30');
     } else {
-      console.error('Ошибка записи активности:', error.message);
+      setErrorMsg(`Ошибка записи активности: ${error.message}`);
     }
   };
 
   const handleDeleteLog = async (id: string) => {
     if (!userId) return;
-    await supabase.from('workout_logs').delete().eq('id', id);
-    loadTodayLogs(userId);
+    setErrorMsg('');
+
+    const { error } = await supabase.from('workout_logs').delete().eq('id', id).eq('user_id', userId);
+    if (error) {
+      setErrorMsg(`Ошибка удаления активности: ${error.message}`);
+      return;
+    }
+
+    await loadTodayLogs(userId);
   };
 
   const handleCreateWorkout = async (e: React.FormEvent) => {
@@ -173,14 +234,16 @@ export default function WorkoutsPage() {
     setLoading(true);
     setStatusMsg('');
 
-    const { error } = await supabase.from('workouts').insert([{
-      author_id: userId,
-      title: workoutTitle.trim(),
-      category: workoutCategory,
-      image_url: workoutImageUrl.trim() || null,
-      youtube_url: workoutYoutubeUrl.trim() || null,
-      is_published: true,
-    }]);
+    const { error } = await supabase.from('workouts').insert([
+      {
+        author_id: userId,
+        title: workoutTitle.trim(),
+        category: workoutCategory,
+        image_url: workoutImageUrl.trim() || null,
+        youtube_url: workoutYoutubeUrl.trim() || null,
+        is_published: true,
+      },
+    ]);
 
     if (error) {
       setStatusMsg(`Ошибка: ${error.message}`);
@@ -189,36 +252,52 @@ export default function WorkoutsPage() {
       setWorkoutImageUrl('');
       setWorkoutYoutubeUrl('');
       setShowAddModal(false);
-      loadWorkouts(userId);
+      await loadWorkouts(userId);
     }
     setLoading(false);
   };
 
-  const handleToggleLike = async (workoutId: string) => {
+  const handleToggleLike = (workoutId: string) => {
     if (!userId) return;
-    const isLiked = likedWorkoutIds.includes(workoutId);
-    if (isLiked) {
-      setLikedWorkoutIds(likedWorkoutIds.filter((id) => id !== workoutId));
-    } else {
-      setLikedWorkoutIds([...likedWorkoutIds, workoutId]);
-    }
+    setLikedWorkoutIds((prev) =>
+      prev.includes(workoutId) ? prev.filter((id) => id !== workoutId) : [...prev, workoutId]
+    );
   };
 
   const handleToggleSave = async (workoutId: string) => {
     if (!userId) return;
+    setErrorMsg('');
     const isSaved = savedWorkoutIds.includes(workoutId);
 
     if (isSaved) {
-      await supabase.from('saved_items').delete().eq('user_id', userId).eq('item_type', 'workout').eq('item_id', workoutId);
-      setSavedWorkoutIds(savedWorkoutIds.filter((id) => id !== workoutId));
+      const { error } = await supabase
+        .from('saved_items')
+        .delete()
+        .eq('user_id', userId)
+        .eq('item_type', 'workout')
+        .eq('item_id', workoutId);
+
+      if (!error) {
+        setSavedWorkoutIds((prev) => prev.filter((id) => id !== workoutId));
+      } else {
+        setErrorMsg(`Ошибка удаления из избранного: ${error.message}`);
+      }
     } else {
-      await supabase.from('saved_items').insert([{ user_id: userId, item_type: 'workout', item_id: workoutId }]);
-      setSavedWorkoutIds([...savedWorkoutIds, workoutId]);
+      const { error } = await supabase
+        .from('saved_items')
+        .insert([{ user_id: userId, item_type: 'workout', item_id: workoutId }]);
+
+      if (!error) {
+        setSavedWorkoutIds((prev) => [...prev, workoutId]);
+      } else {
+        setErrorMsg(`Ошибка сохранения тренировки: ${error.message}`);
+      }
     }
   };
 
-  const totalCaloriesBurned = workoutLogs.reduce((sum, item) => sum + item.calories_burned, 0);
-  const burnPercent = Math.min(100, Math.round((totalCaloriesBurned / calorieBurnTarget) * 100));
+  const safeBurnTarget = Math.max(50, Number(calorieBurnTarget) || DEFAULT_BURN_TARGET);
+  const totalCaloriesBurned = workoutLogs.reduce((sum, item) => sum + (Number(item.calories_burned) || 0), 0);
+  const burnPercent = Math.min(100, Math.max(0, Math.round((totalCaloriesBurned / safeBurnTarget) * 100)));
   const animatedBurnPercent = useAnimatedNumber(burnPercent, 700);
 
   const filteredWorkouts = workouts.filter((w) => {
@@ -277,9 +356,15 @@ export default function WorkoutsPage() {
   return (
     <div
       className="embody-workouts-wrapper"
-      style={{ width: '100%', maxWidth: '100%', boxSizing: 'border-box', background: md3.bg, padding: '1rem', borderRadius: '36px' }}
+      style={{
+        width: '100%',
+        maxWidth: '100%',
+        boxSizing: 'border-box',
+        background: md3.bg,
+        padding: '1rem',
+        borderRadius: '36px',
+      }}
     >
-      {/* ЗАГОЛОВОК */}
       <div style={{ marginBottom: '1.5rem', padding: '0 0.5rem' }}>
         <h1 style={{ margin: '0 0 0.5rem 0', fontSize: '1.85rem', color: md3.textMain, fontWeight: 700 }}>
           💪 Активность и тренировки
@@ -289,7 +374,22 @@ export default function WorkoutsPage() {
         </p>
       </div>
 
-      {/* ПЕРЕКЛЮЧАТЕЛЬ РАЗДЕЛОВ */}
+      {errorMsg && (
+        <div
+          style={{
+            padding: '0.9rem 1.2rem',
+            marginBottom: '1.25rem',
+            borderRadius: '14px',
+            background: '#fee2e2',
+            color: '#b91c1c',
+            fontSize: '0.9rem',
+            fontWeight: 500,
+          }}
+        >
+          {errorMsg}
+        </div>
+      )}
+
       <div
         className="embody-workouts-tabs"
         style={{
@@ -307,12 +407,12 @@ export default function WorkoutsPage() {
       >
         {[
           { id: 'tracker', label: '🔥 Дневник активности' },
-          { id: 'catalog', label: '📚 Каталог тренировок' }
+          { id: 'catalog', label: '📚 Каталог тренировок' },
         ].map((tab) => (
           <button
             key={tab.id}
             type="button"
-            onClick={() => setActiveTab(tab.id as any)}
+            onClick={() => setActiveTab(tab.id as 'tracker' | 'catalog')}
             style={{
               padding: '0.7rem 1.35rem',
               borderRadius: '16px',
@@ -331,14 +431,12 @@ export default function WorkoutsPage() {
         ))}
       </div>
 
-      {/* 1. ДНЕВНИК АКТИВНОСТИ */}
       {activeTab === 'tracker' && (
         <div
           key="tracker"
           className="embody-workouts-grid embody-bento-grid embody-anim-tab"
           style={{ display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gap: '1.5rem' }}
         >
-          {/* ЛЕВАЯ КОЛОНКА: КРУГ + ЦЕЛЬ */}
           <div
             className="embody-span-8 embody-workouts-card"
             style={{
@@ -346,34 +444,52 @@ export default function WorkoutsPage() {
               background: `linear-gradient(135deg, ${md3.surface} 0%, ${md3.primaryContainer} 150%)`,
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-start',
+                marginBottom: '1.5rem',
+                flexWrap: 'wrap',
+                gap: '1rem',
+              }}
+            >
               <div style={{ minWidth: 0 }}>
                 <h3 style={{ margin: '0 0 0.4rem 0', color: md3.textMain, fontSize: '1.35rem', fontWeight: 700 }}>
                   Расход калорий
                 </h3>
                 <p style={{ margin: 0, color: md3.textMuted, fontSize: '0.9rem' }}>
-                  {totalCaloriesBurned >= calorieBurnTarget
+                  {totalCaloriesBurned >= safeBurnTarget
                     ? '🎉 Цель по расходу энергии выполнена!'
                     : '💪 Продолжай в том же духе!'}
                 </p>
               </div>
 
-              <div style={{
-                background: md3.surface,
-                padding: '0.5rem 0.9rem',
-                borderRadius: '12px',
-                border: `1px solid ${md3.border}`,
-                display: 'flex',
-                alignItems: 'center',
-                gap: '0.5rem',
-                flexShrink: 0,
-              }}>
+              <div
+                style={{
+                  background: md3.surface,
+                  padding: '0.5rem 0.9rem',
+                  borderRadius: '12px',
+                  border: `1px solid ${md3.border}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  flexShrink: 0,
+                }}
+              >
                 <span style={{ fontSize: '0.8rem', color: md3.textMuted, fontWeight: 500 }}>Цель:</span>
                 <input
                   type="number"
+                  min={50}
+                  max={10000}
                   value={customTargetInput}
                   onChange={(e) => setCustomTargetInput(e.target.value)}
-                  onBlur={() => setCalorieBurnTarget(Number(customTargetInput) || 500)}
+                  onBlur={() => {
+                    const parsed = Number(customTargetInput);
+                    const nextTarget = Number.isFinite(parsed) && parsed >= 50 ? Math.round(parsed) : DEFAULT_BURN_TARGET;
+                    setCalorieBurnTarget(nextTarget);
+                    setCustomTargetInput(String(nextTarget));
+                  }}
                   style={{
                     width: '68px',
                     padding: '0.3rem 0.45rem',
@@ -390,30 +506,33 @@ export default function WorkoutsPage() {
               </div>
             </div>
 
-            {/* Круг + числа */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '1.75rem', flexWrap: 'wrap', justifyContent: 'center' }}>
-              <div style={{
-                width: '185px',
-                height: '185px',
-                borderRadius: '50%',
-                background: `conic-gradient(${md3.primary} ${animatedBurnPercent * 3.6}deg, ${md3.surfaceVariant} 0deg)`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                boxShadow: '0 15px 35px rgba(56, 102, 65, 0.15)',
-                flexShrink: 0,
-              }}>
-                <div style={{
-                  width: '156px',
-                  height: '156px',
-                  background: md3.surface,
+              <div
+                style={{
+                  width: '185px',
+                  height: '185px',
                   borderRadius: '50%',
+                  background: `conic-gradient(${md3.primary} ${animatedBurnPercent * 3.6}deg, ${md3.surfaceVariant} 0deg)`,
                   display: 'flex',
-                  flexDirection: 'column',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  boxShadow: 'inset 0 4px 10px rgba(0,0,0,0.05)',
-                }}>
+                  boxShadow: '0 15px 35px rgba(56, 102, 65, 0.15)',
+                  flexShrink: 0,
+                }}
+              >
+                <div
+                  style={{
+                    width: '156px',
+                    height: '156px',
+                    background: md3.surface,
+                    borderRadius: '50%',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    boxShadow: 'inset 0 4px 10px rgba(0,0,0,0.05)',
+                  }}
+                >
                   <span style={{ fontSize: '2.3rem', fontWeight: 800, color: md3.textMain }}>
                     {animatedBurnPercent}%
                   </span>
@@ -423,15 +542,20 @@ export default function WorkoutsPage() {
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem', minWidth: '140px' }}>
                 <div>
-                  <div style={{ fontSize: '0.85rem', color: md3.textMuted, marginBottom: '0.2rem', fontWeight: 500 }}>Сожжено</div>
+                  <div style={{ fontSize: '0.85rem', color: md3.textMuted, marginBottom: '0.2rem', fontWeight: 500 }}>
+                    Сожжено
+                  </div>
                   <div style={{ fontSize: '1.7rem', fontWeight: 800, color: md3.primary }}>
-                    {totalCaloriesBurned} <span style={{ fontSize: '0.95rem', color: md3.textMuted, fontWeight: 500 }}>ккал</span>
+                    {totalCaloriesBurned}{' '}
+                    <span style={{ fontSize: '0.95rem', color: md3.textMuted, fontWeight: 500 }}>ккал</span>
                   </div>
                 </div>
                 <div>
-                  <div style={{ fontSize: '0.85rem', color: md3.textMuted, marginBottom: '0.2rem', fontWeight: 500 }}>Осталось до цели</div>
+                  <div style={{ fontSize: '0.85rem', color: md3.textMuted, marginBottom: '0.2rem', fontWeight: 500 }}>
+                    Осталось до цели
+                  </div>
                   <div style={{ fontSize: '1.35rem', fontWeight: 700, color: md3.textMain }}>
-                    {Math.max(0, calorieBurnTarget - totalCaloriesBurned)}{' '}
+                    {Math.max(0, safeBurnTarget - totalCaloriesBurned)}{' '}
                     <span style={{ fontSize: '0.9rem', color: md3.textMuted, fontWeight: 500 }}>ккал</span>
                   </div>
                 </div>
@@ -439,7 +563,6 @@ export default function WorkoutsPage() {
             </div>
           </div>
 
-          {/* ПРАВАЯ КОЛОНКА: ФОРМА */}
           <div className="embody-span-4 embody-workouts-card" style={cardStyle}>
             <h3 style={{ margin: '0 0 1.2rem 0', color: md3.textMain, fontSize: '1.2rem', fontWeight: 700 }}>
               Записать активность
@@ -454,7 +577,9 @@ export default function WorkoutsPage() {
                   style={{ ...inputStyle, cursor: 'pointer' }}
                 >
                   {ACTIVITY_TYPES.map((a) => (
-                    <option key={a.label} value={a.label}>{a.label}</option>
+                    <option key={a.label} value={a.label}>
+                      {a.label}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -466,57 +591,76 @@ export default function WorkoutsPage() {
                   value={durationMin}
                   onChange={(e) => setDurationMin(e.target.value)}
                   min="1"
+                  max="1440"
                   style={inputStyle}
                 />
               </div>
 
-              <div style={{
-                background: md3.primaryContainer,
-                padding: '0.95rem 1rem',
-                borderRadius: '12px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '0.5rem',
-                flexWrap: 'wrap',
-              }}>
+              <div
+                style={{
+                  background: md3.primaryContainer,
+                  padding: '0.95rem 1rem',
+                  borderRadius: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  flexWrap: 'wrap',
+                }}
+              >
                 <span style={{ fontSize: '0.85rem', color: md3.primary, fontWeight: 600 }}>Сожжётся примерно:</span>
                 <span style={{ fontSize: '1.15rem', fontWeight: 800, color: md3.primary }}>
                   {currentKcalBurn()} ккал
                 </span>
               </div>
 
-              <button type="submit" style={{ ...primaryButtonStyle, width: '100%', padding: '0.9rem' }}>
+              <button
+                type="submit"
+                disabled={!userId}
+                style={{ ...primaryButtonStyle, width: '100%', padding: '0.9rem', opacity: !userId ? 0.6 : 1 }}
+              >
                 + Записать
               </button>
             </form>
           </div>
 
-          {/* ИСТОРИЯ АКТИВНОСТИ */}
           <div className="embody-span-12 embody-workouts-card" style={cardStyle}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                marginBottom: '1.25rem',
+                flexWrap: 'wrap',
+                gap: '0.5rem',
+              }}
+            >
               <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.25rem', fontWeight: 700 }}>
                 Активность сегодня
               </h3>
-              <span style={{
-                fontSize: '0.8rem',
-                color: md3.textMuted,
-                background: md3.surfaceVariant,
-                padding: '0.4rem 0.8rem',
-                borderRadius: '8px',
-                fontWeight: 500,
-              }}>
+              <span
+                style={{
+                  fontSize: '0.8rem',
+                  color: md3.textMuted,
+                  background: md3.surfaceVariant,
+                  padding: '0.4rem 0.8rem',
+                  borderRadius: '8px',
+                  fontWeight: 500,
+                }}
+              >
                 Записей: {workoutLogs.length}
               </span>
             </div>
 
             {workoutLogs.length === 0 ? (
-              <div style={{
-                textAlign: 'center',
-                padding: '2.5rem 1.25rem',
-                background: md3.bg,
-                borderRadius: '16px',
-              }}>
+              <div
+                style={{
+                  textAlign: 'center',
+                  padding: '2.5rem 1.25rem',
+                  background: md3.bg,
+                  borderRadius: '16px',
+                }}
+              >
                 <div style={{ fontSize: '2.2rem', marginBottom: '0.5rem' }}>🏃</div>
                 <p style={{ color: md3.textMuted, fontSize: '0.95rem', margin: 0 }}>
                   Пока нет записей об активности. Добавь первую тренировку выше ☝️
@@ -536,17 +680,19 @@ export default function WorkoutsPage() {
                     }}
                   >
                     {index === 0 && (
-                      <div style={{
-                        position: 'absolute',
-                        top: '-10px',
-                        right: '15px',
-                        background: md3.primary,
-                        color: md3.onPrimary,
-                        fontSize: '0.7rem',
-                        padding: '0.25rem 0.7rem',
-                        borderRadius: '10px',
-                        fontWeight: 700,
-                      }}>
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: '-10px',
+                          right: '15px',
+                          background: md3.primary,
+                          color: md3.onPrimary,
+                          fontSize: '0.7rem',
+                          padding: '0.25rem 0.7rem',
+                          borderRadius: '10px',
+                          fontWeight: 700,
+                        }}
+                      >
                         Последняя
                       </div>
                     )}
@@ -559,14 +705,16 @@ export default function WorkoutsPage() {
                       {log.activity_type}
                     </div>
 
-                    <div style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '0.4rem',
-                      fontSize: '1rem',
-                      fontWeight: 700,
-                      color: '#d97706',
-                    }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.4rem',
+                        fontSize: '1rem',
+                        fontWeight: 700,
+                        color: '#d97706',
+                      }}
+                    >
                       🔥 {log.calories_burned} ккал
                     </div>
 
@@ -596,23 +744,26 @@ export default function WorkoutsPage() {
         </div>
       )}
 
-      {/* 2. КАТАЛОГ ТРЕНИРОВОК */}
       {activeTab === 'catalog' && (
         <div key="catalog" className="embody-workouts-card embody-anim-tab" style={cardStyle}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '1.5rem',
+              flexWrap: 'wrap',
+              gap: '1rem',
+            }}
+          >
             <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.35rem', fontWeight: 700 }}>
               📚 Каталог тренировок
             </h3>
-            <button
-              type="button"
-              onClick={() => setShowAddModal(true)}
-              style={{ ...primaryButtonStyle }}
-            >
+            <button type="button" onClick={() => setShowAddModal(true)} style={{ ...primaryButtonStyle }}>
               + Добавить тренировку
             </button>
           </div>
 
-          {/* Фильтры */}
           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', marginBottom: '1.5rem' }}>
             {WORKOUT_CATEGORIES.map((cat) => (
               <button
@@ -637,12 +788,14 @@ export default function WorkoutsPage() {
           </div>
 
           {filteredWorkouts.length === 0 ? (
-            <div style={{
-              textAlign: 'center',
-              padding: '2.5rem 1.25rem',
-              background: md3.bg,
-              borderRadius: '16px',
-            }}>
+            <div
+              style={{
+                textAlign: 'center',
+                padding: '2.5rem 1.25rem',
+                background: md3.bg,
+                borderRadius: '16px',
+              }}
+            >
               <p style={{ color: md3.textMuted, fontSize: '0.95rem', margin: 0 }}>
                 В этой категории пока ничего нет.
               </p>
@@ -667,33 +820,41 @@ export default function WorkoutsPage() {
                     }}
                   >
                     {workout.image_url ? (
-                      <img src={workout.image_url} alt={workout.title} style={{ width: '100%', height: '170px', objectFit: 'cover' }} />
+                      <img
+                        src={workout.image_url}
+                        alt={workout.title}
+                        style={{ width: '100%', height: '170px', objectFit: 'cover' }}
+                      />
                     ) : (
-                      <div style={{
-                        width: '100%',
-                        height: '130px',
-                        background: md3.bg,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        fontSize: '2.3rem',
-                      }}>
+                      <div
+                        style={{
+                          width: '100%',
+                          height: '130px',
+                          background: md3.bg,
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '2.3rem',
+                        }}
+                      >
                         🏋️
                       </div>
                     )}
 
                     <div style={{ padding: '1.1rem', flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
                       <div>
-                        <span style={{
-                          fontSize: '0.75rem',
-                          background: md3.primaryContainer,
-                          color: md3.primary,
-                          padding: '0.25rem 0.7rem',
-                          borderRadius: '12px',
-                          fontWeight: 700,
-                          display: 'inline-block',
-                          marginBottom: '0.65rem',
-                        }}>
+                        <span
+                          style={{
+                            fontSize: '0.75rem',
+                            background: md3.primaryContainer,
+                            color: md3.primary,
+                            padding: '0.25rem 0.7rem',
+                            borderRadius: '12px',
+                            fontWeight: 700,
+                            display: 'inline-block',
+                            marginBottom: '0.65rem',
+                          }}
+                        >
                           {workout.category}
                         </span>
                         <h4 style={{ margin: '0 0 0.75rem 0', color: md3.textMain, fontSize: '1.05rem', fontWeight: 700 }}>
@@ -724,15 +885,17 @@ export default function WorkoutsPage() {
                         )}
                       </div>
 
-                      <div style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        borderTop: `1px solid ${md3.border}`,
-                        paddingTop: '0.9rem',
-                        gap: '0.5rem',
-                        flexWrap: 'wrap',
-                      }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          borderTop: `1px solid ${md3.border}`,
+                          paddingTop: '0.9rem',
+                          gap: '0.5rem',
+                          flexWrap: 'wrap',
+                        }}
+                      >
                         <button
                           type="button"
                           onClick={() => handleToggleLike(workout.id)}
@@ -776,19 +939,20 @@ export default function WorkoutsPage() {
         </div>
       )}
 
-      {/* МОДАЛЬНОЕ ОКНО ДОБАВЛЕНИЯ ТРЕНИРОВКИ */}
       {showAddModal && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(30, 37, 30, 0.4)',
-          zIndex: 60,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: '1rem',
-          backdropFilter: 'blur(4px)',
-        }}>
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(30, 37, 30, 0.4)',
+            zIndex: 60,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            backdropFilter: 'blur(4px)',
+          }}
+        >
           <div
             className="embody-workouts-modal"
             style={{
@@ -860,14 +1024,16 @@ export default function WorkoutsPage() {
               </div>
 
               {statusMsg && (
-                <div style={{
-                  color: '#b91c1c',
-                  fontSize: '0.85rem',
-                  fontWeight: 500,
-                  padding: '0.7rem',
-                  background: '#fee2e2',
-                  borderRadius: '10px',
-                }}>
+                <div
+                  style={{
+                    color: '#b91c1c',
+                    fontSize: '0.85rem',
+                    fontWeight: 500,
+                    padding: '0.7rem',
+                    background: '#fee2e2',
+                    borderRadius: '10px',
+                  }}
+                >
                   {statusMsg}
                 </div>
               )}

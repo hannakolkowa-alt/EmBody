@@ -4,6 +4,9 @@ import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useRouter } from 'next/navigation';
 
+const USERNAME_REGEX = /^[A-Za-z0-9._]+$/;
+const PASSWORD_REGEX = /^[A-Za-z0-9.]{6,}$/;
+
 export default function HomePage() {
   const router = useRouter();
 
@@ -113,13 +116,23 @@ export default function HomePage() {
     const cleanLastName = lastName.trim();
     const numAge = Number(age);
 
-    if (password !== confirmPassword) {
-      setMessage('Пароли не совпадают!');
+    if (!USERNAME_REGEX.test(cleanUsername)) {
+      setMessage('Логин может содержать только английские буквы, цифры, точку и подчёркивание.');
       return;
     }
 
-    if (password.length < 4) {
-      setMessage('Пароль должен содержать минимум 4 символа.');
+    if (password.length < 6) {
+      setMessage('Пароль должен содержать минимум 6 символов.');
+      return;
+    }
+
+    if (!PASSWORD_REGEX.test(password)) {
+      setMessage('Пароль может содержать только английские буквы, цифры и точки.');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setMessage('Пароли не совпадают!');
       return;
     }
 
@@ -213,7 +226,6 @@ export default function HomePage() {
 
     setLoading(true);
 
-    // Безопасный расчёт % жира (формула ВМС США) с защитой от некорректных аргументов log10
     let fat = 20;
     if (gender === 'female') {
       const denomArg = wst + hp - n;
@@ -237,12 +249,10 @@ export default function HomePage() {
 
     const lean = Number((w * (1 - fat / 100)).toFixed(1));
 
-    // Формула BMR (Миффлин-Сан Жеор)
     let bmr = 10 * w + 6.25 * h - 5 * a;
     bmr = gender === 'female' ? bmr - 161 : bmr + 5;
     bmr = Math.max(800, Math.round(bmr));
 
-    // Тип фигуры
     let type = 'Сбалансированный';
     if (gender === 'female') {
       if (hp - wst > 20) type = 'Песочные часы ⏳';
@@ -516,13 +526,15 @@ export default function HomePage() {
 
               <div>
                 <label style={{ display: 'block', marginBottom: '0.2rem', fontSize: '0.8rem', fontWeight: 'bold' }}>
-                  Придумайте логин:
+                  Придумайте логин (только английские символы):
                 </label>
                 <input
                   type="text"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   required
+                  pattern="[A-Za-z0-9._]+"
+                  title="Только английские буквы, цифры, точка и подчёркивание"
                   placeholder="user_login"
                   style={{ width: '100%', padding: '0.6rem', borderRadius: '6px', border: '1px solid #ccc', boxSizing: 'border-box' }}
                 />
@@ -531,14 +543,17 @@ export default function HomePage() {
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <div style={{ flex: 1 }}>
                   <label style={{ display: 'block', marginBottom: '0.2rem', fontSize: '0.8rem', fontWeight: 'bold' }}>
-                    Пароль:
+                    Пароль (от 6 символов, англ., цифры, точки):
                   </label>
                   <input
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     required
-                    placeholder="••••••••"
+                    minLength={6}
+                    pattern="[A-Za-z0-9.]+"
+                    title="Минимум 6 символов: только английские буквы, цифры и точки"
+                    placeholder="••••••"
                     style={{ width: '100%', padding: '0.6rem', borderRadius: '6px', border: '1px solid #ccc', boxSizing: 'border-box' }}
                   />
                 </div>
@@ -551,7 +566,9 @@ export default function HomePage() {
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     required
-                    placeholder="••••••••"
+                    minLength={6}
+                    pattern="[A-Za-z0-9.]+"
+                    placeholder="••••••"
                     style={{ width: '100%', padding: '0.6rem', borderRadius: '6px', border: '1px solid #ccc', boxSizing: 'border-box' }}
                   />
                 </div>

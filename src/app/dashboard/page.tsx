@@ -103,112 +103,82 @@ export default function DashboardPage() {
     setErrorMsg('');
   }, []);
 
-  const loadDashboardData = useCallback(
-    async (uid: string) => {
-      setLoading(true);
-      setErrorMsg('');
+  const loadDashboardData = useCallback(async (uid: string) => {
+    setLoading(true);
+    setErrorMsg('');
 
-      try {
-        const { startIso, endIso } = getTodayUtcRange();
+    try {
+      const { startIso, endIso } = getTodayUtcRange();
 
-        const [userRes, foodRes, waterRes, measRes] = await Promise.all([
-          supabase
-            .from('users')
-            .select('first_name, target_goal, daily_calories_target, daily_water_target_ml')
-            .eq('id', uid)
-            .maybeSingle(),
-          supabase
-            .from('food_logs')
-            .select('calories, proteins, fats, carbs')
-            .eq('user_id', uid)
-            .gte('consumed_at', startIso)
-            .lt('consumed_at', endIso),
-          supabase
-            .from('water_logs')
-            .select('amount_ml')
-            .eq('user_id', uid)
-            .gte('logged_at', startIso)
-            .lt('logged_at', endIso),
-          supabase
-            .from('body_measurements')
-            .select('weight, body_fat_percentage, lean_mass_kg, recorded_at')
-            .eq('user_id', uid)
-            .order('recorded_at', { ascending: false })
-            .limit(1),
-        ]);
+      const [userRes, foodRes, waterRes, measRes] = await Promise.all([
+        supabase
+          .from('users')
+          .select('first_name, target_goal, daily_calories_target, daily_water_target_ml')
+          .eq('id', uid)
+          .maybeSingle(),
+        supabase
+          .from('food_logs')
+          .select('calories, proteins, fats, carbs')
+          .eq('user_id', uid)
+          .gte('consumed_at', startIso)
+          .lt('consumed_at', endIso),
+        supabase
+          .from('water_logs')
+          .select('amount_ml')
+          .eq('user_id', uid)
+          .gte('logged_at', startIso)
+          .lt('logged_at', endIso),
+        supabase
+          .from('body_measurements')
+          .select('weight, body_fat_percentage, lean_mass_kg, recorded_at')
+          .eq('user_id', uid)
+          .order('recorded_at', { ascending: false })
+          .limit(1),
+      ]);
 
-        if (userRes.error) throw new Error(`Профиль: ${userRes.error.message}`);
-        if (foodRes.error) throw new Error(`Питание: ${foodRes.error.message}`);
-        if (waterRes.error) throw new Error(`Вода: ${waterRes.error.message}`);
-        if (measRes.error) throw new Error(`Замеры: ${measRes.error.message}`);
+      if (userRes.error) throw new Error(`Профиль: ${userRes.error.message}`);
+      if (foodRes.error) throw new Error(`Питание: ${foodRes.error.message}`);
+      if (waterRes.error) throw new Error(`Вода: ${waterRes.error.message}`);
+      if (measRes.error) throw new Error(`Замеры: ${measRes.error.message}`);
 
-        setProfile(userRes.data ?? null);
+      setProfile(userRes.data ?? null);
 
-        const logs = foodRes.data ?? [];
-        const cals = logs.reduce((sum, item) => sum + Math.max(0, Number(item.calories) || 0), 0);
-        const prots = logs.reduce((sum, item) => sum + Math.max(0, Number(item.proteins) || 0), 0);
-        const fats = logs.reduce((sum, item) => sum + Math.max(0, Number(item.fats) || 0), 0);
-        const carbs = logs.reduce((sum, item) => sum + Math.max(0, Number(item.carbs) || 0), 0);
+      const logs = foodRes.data ?? [];
+      const cals = logs.reduce((sum, item) => sum + Math.max(0, Number(item.calories) || 0), 0);
+      const prots = logs.reduce((sum, item) => sum + Math.max(0, Number(item.proteins) || 0), 0);
+      const fats = logs.reduce((sum, item) => sum + Math.max(0, Number(item.fats) || 0), 0);
+      const carbs = logs.reduce((sum, item) => sum + Math.max(0, Number(item.carbs) || 0), 0);
 
-        setConsumedCalories(Math.round(cals));
-        setConsumedProteins(Math.round(prots));
-        setConsumedFats(Math.round(fats));
-        setConsumedCarbs(Math.round(carbs));
+      setConsumedCalories(Math.round(cals));
+      setConsumedProteins(Math.round(prots));
+      setConsumedFats(Math.round(fats));
+      setConsumedCarbs(Math.round(carbs));
 
-        const waterLogs = waterRes.data ?? [];
-        const totalWater = waterLogs.reduce((sum, item) => sum + Math.max(0, Number(item.amount_ml) || 0), 0);
-        setWaterConsumedMl(Math.round(totalWater));
+      const waterLogs = waterRes.data ?? [];
+      const totalWater = waterLogs.reduce((sum, item) => sum + Math.max(0, Number(item.amount_ml) || 0), 0);
+      setWaterConsumedMl(Math.round(totalWater));
 
-        const measurements = measRes.data ?? [];
-        setLatestMeasurement(measurements.length > 0 ? measurements[0] : null);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Не удалось загрузить данные дашборда';
-        setErrorMsg(message);
-      } finally {
-        setLoading(false);
-      }
-    },
-    []
-  );
+      const measurements = measRes.data ?? [];
+      setLatestMeasurement(measurements.length > 0 ? measurements[0] : null);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Не удалось загрузить данные дашборда';
+      setErrorMsg(message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let isMounted = true;
+    const savedId = localStorage.getItem('embody_user_id');
+    resetDashboardState();
 
-    const applySessionUser = async (uid: string | null) => {
-      if (!isMounted) return;
-
-      if (!uid) {
-        localStorage.removeItem('embody_user_id');
-        setUserId(null);
-        resetDashboardState();
-        setLoading(false);
-        return;
-      }
-
-      localStorage.setItem('embody_user_id', uid);
-      setUserId(uid);
-      resetDashboardState();
-      await loadDashboardData(uid);
-    };
-
-    const initSession = async () => {
-      const { data: authData } = await supabase.auth.getUser();
-      const authUid = authData?.user?.id || null;
-      const savedId = localStorage.getItem('embody_user_id');
-      await applySessionUser(authUid || savedId || null);
-    };
-
-    initSession();
-
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-      const nextUid = session?.user?.id || null;
-      applySessionUser(nextUid);
-    });
-
-    return () => {
-      isMounted = false;
-      authListener.subscription.unsubscribe();
-    };
+    if (savedId) {
+      setUserId(savedId);
+      loadDashboardData(savedId);
+    } else {
+      setUserId(null);
+      setLoading(false);
+    }
   }, [loadDashboardData, resetDashboardState]);
 
   const rawCalorieTarget = Number(profile?.daily_calories_target);
@@ -280,7 +250,6 @@ export default function DashboardPage() {
         minHeight: '100vh',
       }}
     >
-      {/* ШАПКА */}
       <div
         style={{
           display: 'flex',
@@ -344,9 +313,7 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* BENTO GRID */}
       <div className="embody-bento-grid">
-        {/* 1. ГЛАВНАЯ КАРТОЧКА: Калории */}
         <div
           className="embody-span-8"
           style={{
@@ -379,7 +346,7 @@ export default function DashboardPage() {
                     {consumedCalories} <span style={{ fontSize: '0.95rem', color: md3.textMuted }}>ккал</span>
                   </div>
                 </div>
-                <div style={{ width: '1px', background: md3.border }}></div>
+                <div style={{ width: '1px', background: md3.border }} />
                 <div>
                   <div style={{ fontSize: '0.85rem', color: md3.textMuted, marginBottom: '0.2rem' }}>Осталось</div>
                   <div style={{ fontSize: '1.6rem', fontWeight: 'bold', color: md3.primary }}>
@@ -422,7 +389,6 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* 2. СОСТАВ ТЕЛА */}
         <div className="embody-span-4" style={bentoCard}>
           <h3 style={{ margin: '0 0 1rem 0', color: md3.textMain, fontSize: '1.2rem', fontWeight: 700 }}>
             ⚖️ Состав тела
@@ -514,7 +480,6 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* 3. БЖУ */}
         <div className="embody-span-6" style={bentoCard}>
           <h3 style={{ margin: '0 0 1.5rem 0', color: md3.textMain, fontSize: '1.2rem', fontWeight: 700 }}>
             🥑 Норма БЖУ
@@ -574,7 +539,6 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* 4. ВОДНЫЙ БАЛАНС */}
         <div className="embody-span-6" style={bentoCard}>
           <div>
             <h4 style={{ margin: '0 0 0.4rem 0', fontSize: '1.2rem', color: md3.textMain, fontWeight: 700 }}>
@@ -609,7 +573,6 @@ export default function DashboardPage() {
           </div>
         </div>
 
-        {/* 5. ИСТОРИЯ ЗАМЕРОВ */}
         <div className="embody-span-12" style={bentoCard}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.8rem', marginBottom: '1.5rem' }}>
             <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.3rem', fontWeight: 700 }}>📈 История замеров</h3>

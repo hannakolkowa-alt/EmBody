@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { md3 } from '@/components/ui/MD3Theme';
 
@@ -13,6 +13,7 @@ interface UserProfile {
 }
 
 interface LatestMeasurement {
+  weight: number;
   body_type: string;
   neck_cm: number;
   shoulders_cm: number;
@@ -21,24 +22,28 @@ interface LatestMeasurement {
   hips_cm: number;
 }
 
+const DEFAULT_PROFILE: UserProfile = {
+  first_name: '',
+  last_name: '',
+  gender: 'female',
+  height: 170,
+  theme: 'light',
+};
+
+const DEFAULT_MEASUREMENTS: LatestMeasurement = {
+  weight: 60,
+  body_type: 'Не определён',
+  neck_cm: 0,
+  shoulders_cm: 0,
+  chest_cm: 0,
+  waist_cm: 0,
+  hips_cm: 0,
+};
+
 export default function ProfilePage() {
   const [userId, setUserId] = useState<string | null>(null);
-  const [profile, setProfile] = useState<UserProfile>({
-    first_name: '',
-    last_name: '',
-    gender: 'female',
-    height: 170,
-    theme: 'light',
-  });
-
-  const [measurements, setMeasurements] = useState<LatestMeasurement>({
-    body_type: 'Песочные часы',
-    neck_cm: 32,
-    shoulders_cm: 95,
-    chest_cm: 90,
-    waist_cm: 68,
-    hips_cm: 96,
-  });
+  const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
+  const [measurements, setMeasurements] = useState<LatestMeasurement>(DEFAULT_MEASUREMENTS);
 
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [oldPassword, setOldPassword] = useState('');
@@ -47,59 +52,122 @@ export default function ProfilePage() {
   const [passwordMsg, setPasswordMsg] = useState('');
 
   const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const [loading, setLoading] = useState(false);
 
-  useEffect(() => {
-    const savedId = localStorage.getItem('embody_user_id');
-    if (savedId) {
-      setUserId(savedId);
-      loadProfileData(savedId);
-    }
+  const resetStateForSession = useCallback(() => {
+    setProfile(DEFAULT_PROFILE);
+    setMeasurements(DEFAULT_MEASUREMENTS);
+    setStatusMsg('');
+    setErrorMsg('');
   }, []);
 
-  const loadProfileData = async (uid: string) => {
-    const { data: userData } = await supabase
-      .from('users')
-      .select('*')
-      .eq('id', uid)
-      .single();
+  const loadProfileData = useCallback(
+    async (uid: string) => {
+      resetStateForSession();
 
-    if (userData) {
-      setProfile({
-        first_name: userData.first_name || '',
-        last_name: userData.last_name || '',
-        gender: userData.gender || 'female',
-        height: userData.height || 170,
-        theme: userData.theme || 'light',
-      });
-    }
+      const { data: userData, error: userErr } = await supabase
+        .from('users')
+        .select('first_name, last_name, gender, height, theme')
+        .eq('id', uid)
+        .maybeSingle();
 
-    const { data: measData } = await supabase
-      .from('body_measurements')
-      .select('*')
-      .eq('user_id', uid)
-      .order('recorded_at', { ascending: false })
-      .limit(1);
+      if (userErr) {
+        setErrorMsg(`Ошибка загрузки профиля: ${userErr.message}`);
+        return;
+      }
 
-    if (measData && measData.length > 0) {
-      const m = measData[0];
-      setMeasurements({
-        body_type: m.body_type || 'Стандарт',
-        neck_cm: m.neck_cm || 0,
-        shoulders_cm: m.shoulders_cm || 0,
-        chest_cm: m.chest_cm || 0,
-        waist_cm: m.waist_cm || 0,
-        hips_cm: m.hips_cm || 0,
-      });
-    }
-  };
+      if (userData) {
+        setProfile({
+          first_name: userData.first_name || '',
+          last_name: userData.last_name || '',
+          gender: userData.gender || 'female',
+          height: userData.height ? Number(userData.height) : 170,
+          theme: userData.theme || 'light',
+        });
+      }
+
+      const { data: measData, error: measErr } = await supabase
+        .from('body_measurements')
+        .select('weight, body_type, neck_cm, shoulders_cm, chest_cm, waist_cm, hips_cm')
+        .eq('user_id', uid)
+        .order('recorded_at', { ascending: false })
+        .limit(1);
+
+      if (measErr) {
+        setErrorMsg(`Ошибка загрузки замеров: ${measErr.message}`);
+        return;
+      }
+
+      if (measData && measData.length > 0) {
+        const m = measData[0];
+        setMeasurements({
+          weight: m.weight != null ? Number(m.weight) : 60,
+          body_type: m.body_type || 'Не определён',
+          neck_cm: m.neck_cm != null ? Number(m.neck_cm) : 0,
+          shoulders_cm: m.shoulders_cm != null ? Number(m.shoulders_cm) : 0,
+          chest_cm: m.chest_cm != null ? Number(m.chest_cm) : 0,
+          waist_cm: m.waist_cm != null ? Number(m.waist_cm) : 0,
+          hips_cm: m.hips_cm != null ? Number(m.hips_cm) : 0,
+        });
+      }
+    },
+    [resetStateForSession]
+  );
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const resolveActiveUser = async () => {
+      const { data: authData } = await supabase.auth.getUser();
+      const authUid = authData?.user?.id || null;
+      const savedId = localStorage.getItem('embody_user_id');
+      const activeUid = authUid || savedId;
+
+      if (!isMounted) return;
+
+      if (activeUid) {
+        localStorage.setItem('embody_user_id', activeUid);
+        setUserId(activeUid);
+        await loadProfileData(activeUid);
+      } else {
+        setUserId(null);
+        resetStateForSession();
+      }
+    };
+
+    resolveActiveUser();
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const nextUid = session?.user?.id || localStorage.getItem('embody_user_id');
+      if (!isMounted) return;
+
+      if (nextUid) {
+        localStorage.setItem('embody_user_id', nextUid);
+        setUserId(nextUid);
+        loadProfileData(nextUid);
+      } else {
+        setUserId(null);
+        resetStateForSession();
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, [loadProfileData, resetStateForSession]);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!userId) return;
+    if (!userId) {
+      setErrorMsg('Не найден активный профиль пользователя. Войди в аккаунт заново.');
+      return;
+    }
 
     setLoading(true);
     setStatusMsg('');
+    setErrorMsg('');
 
     const { error: userErr } = await supabase
       .from('users')
@@ -113,45 +181,69 @@ export default function ProfilePage() {
       .eq('id', userId);
 
     if (userErr) {
-      setStatusMsg(`Ошибка сохранения профиля: ${userErr.message}`);
+      setErrorMsg(`Ошибка сохранения профиля: ${userErr.message}`);
       setLoading(false);
       return;
     }
 
     const today = new Date().toISOString().split('T')[0];
-    const { data: existingMeas } = await supabase
+    const { data: existingMeas, error: findErr } = await supabase
       .from('body_measurements')
       .select('id')
       .eq('user_id', userId)
       .eq('recorded_at', today)
-      .single();
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
-    if (existingMeas) {
-      await supabase
-        .from('body_measurements')
-        .update({
-          neck_cm: Number(measurements.neck_cm),
-          shoulders_cm: Number(measurements.shoulders_cm),
-          chest_cm: Number(measurements.chest_cm),
-          waist_cm: Number(measurements.waist_cm),
-          hips_cm: Number(measurements.hips_cm),
-        })
-        .eq('id', existingMeas.id);
-    } else {
-      await supabase.from('body_measurements').insert([{
-        user_id: userId,
-        weight: 60.0,
-        body_type: measurements.body_type,
-        neck_cm: Number(measurements.neck_cm),
-        shoulders_cm: Number(measurements.shoulders_cm),
-        chest_cm: Number(measurements.chest_cm),
-        waist_cm: Number(measurements.waist_cm),
-        hips_cm: Number(measurements.hips_cm),
-        recorded_at: today,
-      }]);
+    if (findErr) {
+      setErrorMsg(`Ошибка проверки замеров за сегодня: ${findErr.message}`);
+      setLoading(false);
+      return;
     }
 
-    setStatusMsg('Профиль успешно обновлен! ✅');
+    const measurementPayload = {
+      weight: Number(measurements.weight) || 60,
+      neck_cm: Number(measurements.neck_cm) || 0,
+      shoulders_cm: Number(measurements.shoulders_cm) || 0,
+      chest_cm: Number(measurements.chest_cm) || 0,
+      waist_cm: Number(measurements.waist_cm) || 0,
+      hips_cm: Number(measurements.hips_cm) || 0,
+    };
+
+    if (existingMeas) {
+      const { error: updateMeasErr } = await supabase
+        .from('body_measurements')
+        .update(measurementPayload)
+        .eq('id', existingMeas.id)
+        .eq('user_id', userId);
+
+      if (updateMeasErr) {
+        setErrorMsg(`Ошибка обновления замеров: ${updateMeasErr.message}`);
+        setLoading(false);
+        return;
+      }
+    } else {
+      const { error: insertMeasErr } = await supabase
+        .from('body_measurements')
+        .insert([
+          {
+            user_id: userId,
+            ...measurementPayload,
+            body_type: measurements.body_type === 'Не определён' ? null : measurements.body_type,
+            recorded_at: today,
+          },
+        ]);
+
+      if (insertMeasErr) {
+        setErrorMsg(`Ошибка записи замеров в базу: ${insertMeasErr.message}`);
+        setLoading(false);
+        return;
+      }
+    }
+
+    await loadProfileData(userId);
+    setStatusMsg('Профиль и замеры успешно сохранены! ✅');
     setLoading(false);
   };
 
@@ -177,8 +269,11 @@ export default function ProfilePage() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
     localStorage.removeItem('embody_user_id');
+    setUserId(null);
+    resetStateForSession();
     window.location.href = '/';
   };
 
@@ -243,7 +338,6 @@ export default function ProfilePage() {
         borderRadius: '36px',
       }}
     >
-      {/* ЗАГОЛОВОК */}
       <div style={{ marginBottom: '1.5rem', padding: '0 0.5rem' }}>
         <h1 style={{ margin: '0 0 0.5rem 0', fontSize: '1.85rem', color: md3.textMain, fontWeight: 700 }}>
           ⚙️ Профиль и настройки
@@ -263,12 +357,10 @@ export default function ProfilePage() {
             marginBottom: '1.5rem',
           }}
         >
-          {/* ЛЕВАЯ КОЛОНКА: ЛИЧНЫЕ ДАННЫЕ + ОБХВАТЫ ТЕЛА */}
           <div
             className="embody-span-8"
             style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', minWidth: 0 }}
           >
-            {/* ЛИЧНЫЕ ДАННЫЕ */}
             <div className="embody-profile-card" style={cardStyle}>
               <h3 style={{ margin: '0 0 1.25rem 0', color: md3.textMain, fontSize: '1.2rem', fontWeight: 700 }}>
                 👤 Личные данные
@@ -334,7 +426,6 @@ export default function ProfilePage() {
               </div>
             </div>
 
-            {/* ОБХВАТЫ ТЕЛА */}
             <div className="embody-profile-card" style={cardStyle}>
               <div
                 style={{
@@ -347,7 +438,7 @@ export default function ProfilePage() {
                 }}
               >
                 <h3 style={{ margin: 0, color: md3.textMain, fontSize: '1.2rem', fontWeight: 700 }}>
-                  📏 Обхваты тела
+                  📏 Обхваты тела и вес
                 </h3>
                 <span
                   style={{
@@ -359,11 +450,10 @@ export default function ProfilePage() {
                     fontWeight: 500,
                   }}
                 >
-                  в сантиметрах
+                  кг и сантиметры
                 </span>
               </div>
 
-              {/* Тип фигуры — только для чтения */}
               <div style={{ marginBottom: '1rem' }}>
                 <label style={labelStyle}>Тип фигуры</label>
                 <div
@@ -396,6 +486,7 @@ export default function ProfilePage() {
                 }}
               >
                 {[
+                  { label: 'Вес (кг)', key: 'weight' as const },
                   { label: 'Шея', key: 'neck_cm' as const },
                   { label: 'Плечи', key: 'shoulders_cm' as const },
                   { label: 'Грудь', key: 'chest_cm' as const },
@@ -443,7 +534,6 @@ export default function ProfilePage() {
             </div>
           </div>
 
-          {/* ПРАВАЯ КОЛОНКА: АВАТАР (ПЕРВЫМ НА МОБИЛКЕ) + НАСТРОЙКИ */}
           <div
             className="embody-span-4 embody-profile-avatar-col"
             style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', minWidth: 0 }}
@@ -570,8 +660,23 @@ export default function ProfilePage() {
             </div>
           </div>
 
-          {/* СТАТУС + КНОПКА СОХРАНЕНИЯ */}
           <div className="embody-span-12" style={{ minWidth: 0 }}>
+            {errorMsg && (
+              <div
+                style={{
+                  padding: '1rem',
+                  marginBottom: '1rem',
+                  borderRadius: '12px',
+                  background: '#fee2e2',
+                  color: '#b91c1c',
+                  fontSize: '0.9rem',
+                  fontWeight: 500,
+                }}
+              >
+                {errorMsg}
+              </div>
+            )}
+
             {statusMsg && (
               <div
                 style={{
@@ -599,7 +704,6 @@ export default function ProfilePage() {
         </div>
       </form>
 
-      {/* МОДАЛЬНОЕ ОКНО СМЕНЫ ПАРОЛЯ */}
       {showPasswordModal && (
         <div
           style={{

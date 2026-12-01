@@ -1,32 +1,57 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { md3 } from '@/components/ui/MD3Theme';
 
 interface UserProfile {
-  first_name: string;
-  target_goal: string;
-  daily_calories_target: number;
+  first_name: string | null;
+  target_goal: 'loss' | 'maintenance' | 'gain' | string | null;
+  daily_calories_target: number | null;
+  daily_water_target_ml: number | null;
 }
 
 interface LatestMeasurement {
-  weight: number;
-  body_fat_percentage: number;
-  lean_mass_kg: number;
+  weight: number | null;
+  body_fat_percentage: number | null;
+  lean_mass_kg: number | null;
   recorded_at: string;
 }
 
-const WATER_GOAL_ML = 2500;
+const DEFAULT_WATER_GOAL_ML = 2500;
+const DEFAULT_CALORIE_TARGET = 2000;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function getTodayUtcRange() {
+  const now = new Date();
+  const year = now.getUTCFullYear();
+  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(now.getUTCDate()).padStart(2, '0');
+
+  const todayStr = `${year}-${month}-${day}`;
+  const startIso = `${todayStr}T00:00:00.000Z`;
+
+  const nextDay = new Date(Date.UTC(year, now.getUTCMonth(), now.getUTCDate() + 1));
+  const nextYear = nextDay.getUTCFullYear();
+  const nextMonth = String(nextDay.getUTCMonth() + 1).padStart(2, '0');
+  const nextDayNum = String(nextDay.getUTCDate()).padStart(2, '0');
+  const endIso = `${nextYear}-${nextMonth}-${nextDayNum}T00:00:00.000Z`;
+
+  return { startIso, endIso };
+}
 
 function useAnimatedNumber(target: number, duration = 650) {
   const [value, setValue] = useState(0);
   const currentRef = useRef(0);
 
   useEffect(() => {
+    const safeTarget = Number.isFinite(target) ? Math.round(target) : 0;
     const start = performance.now();
     const initial = currentRef.current;
-    const diff = target - initial;
+    const diff = safeTarget - initial;
 
     if (diff === 0) return;
 
@@ -34,7 +59,7 @@ function useAnimatedNumber(target: number, duration = 650) {
 
     const tick = (now: number) => {
       const elapsed = now - start;
-      const progress = Math.min(1, elapsed / duration);
+      const progress = clamp(elapsed / duration, 0, 1);
       const eased = 1 - Math.pow(1 - progress, 3);
       const nextValue = Math.round(initial + diff * eased);
 
@@ -56,6 +81,8 @@ function useAnimatedNumber(target: number, duration = 650) {
 export default function DashboardPage() {
   const [userId, setUserId] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string>('');
 
   const [consumedCalories, setConsumedCalories] = useState<number>(0);
   const [consumedProteins, setConsumedProteins] = useState<number>(0);
@@ -65,82 +92,169 @@ export default function DashboardPage() {
   const [waterConsumedMl, setWaterConsumedMl] = useState<number>(0);
   const [latestMeasurement, setLatestMeasurement] = useState<LatestMeasurement | null>(null);
 
-  useEffect(() => {
-    const savedId = localStorage.getItem('embody_user_id');
-    if (savedId) {
-      setUserId(savedId);
-      loadDashboardData(savedId);
-    }
+  const resetDashboardState = useCallback(() => {
+    setProfile(null);
+    setConsumedCalories(0);
+    setConsumedProteins(0);
+    setConsumedFats(0);
+    setConsumedCarbs(0);
+    setWaterConsumedMl(0);
+    setLatestMeasurement(null);
+    setErrorMsg('');
   }, []);
 
-  const loadDashboardData = async (uid: string) => {
-    const { data: userData } = await supabase
-      .from('users')
-      .select('first_name, target_goal, daily_calories_target')
-      .eq('id', uid)
-      .single();
+  const loadDashboardData = useCallback(
+    async (uid: string) => {
+      setLoading(true);
+      setErrorMsg('');
 
-    if (userData) setProfile(userData);
+      try {
+        const { startIso, endIso } = getTodayUtcRange();
 
-    const today = new Date().toISOString().split('T')[0];
+        const [userRes, foodRes, waterRes, measRes] = await Promise.all([
+          supabase
+            .from('users')
+            .select('first_name, target_goal, daily_calories_target, daily_water_target_ml')
+            .eq('id', uid)
+            .maybeSingle(),
+          supabase
+            .from('food_logs')
+            .select('calories, proteins, fats, carbs')
+            .eq('user_id', uid)
+            .gte('consumed_at', startIso)
+            .lt('consumed_at', endIso),
+          supabase
+            .from('water_logs')
+            .select('amount_ml')
+            .eq('user_id', uid)
+            .gte('logged_at', startIso)
+            .lt('logged_at', endIso),
+          supabase
+            .from('body_measurements')
+            .select('weight, body_fat_percentage, lean_mass_kg, recorded_at')
+            .eq('user_id', uid)
+            .order('recorded_at', { ascending: false })
+            .limit(1),
+        ]);
 
-    const { data: logs } = await supabase
-      .from('food_logs')
-      .select('calories, proteins, fats, carbs')
-      .eq('user_id', uid)
-      .gte('consumed_at', `${today}T00:00:00`)
-      .lte('consumed_at', `${today}T23:59:59`);
+        if (userRes.error) throw new Error(`Профиль: ${userRes.error.message}`);
+        if (foodRes.error) throw new Error(`Питание: ${foodRes.error.message}`);
+        if (waterRes.error) throw new Error(`Вода: ${waterRes.error.message}`);
+        if (measRes.error) throw new Error(`Замеры: ${measRes.error.message}`);
 
-    if (logs && logs.length > 0) {
-      const cals = logs.reduce((sum, item) => sum + item.calories, 0);
-      const prots = logs.reduce((sum, item) => sum + Number(item.proteins), 0);
-      const fats = logs.reduce((sum, item) => sum + Number(item.fats), 0);
-      const carbs = logs.reduce((sum, item) => sum + Number(item.carbs), 0);
+        setProfile(userRes.data ?? null);
 
-      setConsumedCalories(cals);
-      setConsumedProteins(Math.round(prots));
-      setConsumedFats(Math.round(fats));
-      setConsumedCarbs(Math.round(carbs));
-    }
+        const logs = foodRes.data ?? [];
+        const cals = logs.reduce((sum, item) => sum + Math.max(0, Number(item.calories) || 0), 0);
+        const prots = logs.reduce((sum, item) => sum + Math.max(0, Number(item.proteins) || 0), 0);
+        const fats = logs.reduce((sum, item) => sum + Math.max(0, Number(item.fats) || 0), 0);
+        const carbs = logs.reduce((sum, item) => sum + Math.max(0, Number(item.carbs) || 0), 0);
 
-    const { data: waterLogs } = await supabase
-      .from('water_logs')
-      .select('amount_ml')
-      .eq('user_id', uid)
-      .gte('logged_at', `${today}T00:00:00`)
-      .lte('logged_at', `${today}T23:59:59`);
+        setConsumedCalories(Math.round(cals));
+        setConsumedProteins(Math.round(prots));
+        setConsumedFats(Math.round(fats));
+        setConsumedCarbs(Math.round(carbs));
 
-    if (waterLogs) {
-      const totalWater = waterLogs.reduce((sum, item) => sum + Number(item.amount_ml || 0), 0);
-      setWaterConsumedMl(totalWater);
-    }
+        const waterLogs = waterRes.data ?? [];
+        const totalWater = waterLogs.reduce((sum, item) => sum + Math.max(0, Number(item.amount_ml) || 0), 0);
+        setWaterConsumedMl(Math.round(totalWater));
 
-    const { data: measurements } = await supabase
-      .from('body_measurements')
-      .select('*')
-      .eq('user_id', uid)
-      .order('recorded_at', { ascending: false })
-      .limit(1);
+        const measurements = measRes.data ?? [];
+        setLatestMeasurement(measurements.length > 0 ? measurements[0] : null);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Не удалось загрузить данные дашборда';
+        setErrorMsg(message);
+      } finally {
+        setLoading(false);
+      }
+    },
+    []
+  );
 
-    if (measurements && measurements.length > 0) {
-      setLatestMeasurement(measurements[0]);
-    }
-  };
+  useEffect(() => {
+    let isMounted = true;
 
-  const calorieTarget = profile?.daily_calories_target || 2000;
-  const caloriePercent = Math.min(100, Math.round((consumedCalories / calorieTarget) * 100));
+    const applySessionUser = async (uid: string | null) => {
+      if (!isMounted) return;
 
-  const bodyFat = latestMeasurement?.body_fat_percentage || 20;
-  const leanMassPercent = Math.max(0, 100 - bodyFat);
+      if (!uid) {
+        localStorage.removeItem('embody_user_id');
+        setUserId(null);
+        resetDashboardState();
+        setLoading(false);
+        return;
+      }
 
-  const waterPercent = Math.min(100, Math.round((waterConsumedMl / WATER_GOAL_ML) * 100));
-  const filledWaterBars = Math.round((waterPercent / 100) * 5);
-  const waterLiters = (waterConsumedMl / 1000).toFixed(1).replace('.', ',');
-  const waterGoalLiters = (WATER_GOAL_ML / 1000).toFixed(1).replace('.', ',');
+      localStorage.setItem('embody_user_id', uid);
+      setUserId(uid);
+      resetDashboardState();
+      await loadDashboardData(uid);
+    };
+
+    const initSession = async () => {
+      const { data: authData } = await supabase.auth.getUser();
+      const authUid = authData?.user?.id || null;
+      const savedId = localStorage.getItem('embody_user_id');
+      await applySessionUser(authUid || savedId || null);
+    };
+
+    initSession();
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const nextUid = session?.user?.id || null;
+      applySessionUser(nextUid);
+    });
+
+    return () => {
+      isMounted = false;
+      authListener.subscription.unsubscribe();
+    };
+  }, [loadDashboardData, resetDashboardState]);
+
+  const rawCalorieTarget = Number(profile?.daily_calories_target);
+  const calorieTarget =
+    Number.isFinite(rawCalorieTarget) && rawCalorieTarget >= 500
+      ? rawCalorieTarget
+      : DEFAULT_CALORIE_TARGET;
+
+  const caloriePercent = clamp(Math.round((consumedCalories / calorieTarget) * 100), 0, 100);
+  const remainingCalories = Math.max(0, calorieTarget - consumedCalories);
+
+  const hasBodyFat =
+    latestMeasurement?.body_fat_percentage !== null &&
+    latestMeasurement?.body_fat_percentage !== undefined &&
+    Number.isFinite(Number(latestMeasurement.body_fat_percentage));
+
+  const bodyFat = hasBodyFat ? clamp(Number(latestMeasurement!.body_fat_percentage), 0, 100) : null;
+  const leanMassPercent = bodyFat !== null ? clamp(Math.round((100 - bodyFat) * 10) / 10, 0, 100) : null;
+
+  const rawWaterGoal = Number(profile?.daily_water_target_ml);
+  const waterGoalMl =
+    Number.isFinite(rawWaterGoal) && rawWaterGoal >= 250 ? rawWaterGoal : DEFAULT_WATER_GOAL_ML;
+
+  const safeWaterConsumed = Math.max(0, waterConsumedMl);
+  const waterPercent = clamp(Math.round((safeWaterConsumed / waterGoalMl) * 100), 0, 100);
+  const filledWaterBars = clamp(Math.round((waterPercent / 100) * 5), 0, 5);
+  const waterLiters = (safeWaterConsumed / 1000).toFixed(1).replace('.', ',');
+  const waterGoalLiters = (waterGoalMl / 1000).toFixed(1).replace('.', ',');
 
   const animatedCaloriePercent = useAnimatedNumber(caloriePercent, 700);
-  const animatedLeanMassPercent = useAnimatedNumber(leanMassPercent, 700);
+  const animatedLeanMassPercent = useAnimatedNumber(leanMassPercent ?? 0, 700);
   const animatedWaterPercent = useAnimatedNumber(waterPercent, 650);
+
+  const goalLabel =
+    profile?.target_goal === 'loss'
+      ? 'Снижение веса'
+      : profile?.target_goal === 'gain'
+        ? 'Набор массы'
+        : 'Поддержание формы';
+
+  const goalActionText =
+    profile?.target_goal === 'loss'
+      ? 'похудения'
+      : profile?.target_goal === 'gain'
+        ? 'набора массы'
+        : 'поддержания формы';
 
   const bentoCard: React.CSSProperties = {
     background: md3.surface,
@@ -179,7 +293,7 @@ export default function DashboardPage() {
       >
         <div style={{ minWidth: 0 }}>
           <h1 style={{ margin: '0 0 0.5rem 0', fontSize: '2rem', color: md3.textMain, fontWeight: 700 }}>
-            Привет, {profile?.first_name || 'друг'}! 👋
+            Привет, {profile?.first_name?.trim() || 'друг'}! 👋
           </h1>
           <p style={{ margin: 0, color: md3.textMuted, fontSize: '1rem', fontWeight: 500, lineHeight: 1.5 }}>
             Твоя цель:{' '}
@@ -193,15 +307,42 @@ export default function DashboardPage() {
                 display: 'inline-block',
               }}
             >
-              {profile?.target_goal === 'loss'
-                ? 'Снижение веса'
-                : profile?.target_goal === 'gain'
-                  ? 'Набор массы'
-                  : 'Поддержание формы'}
+              {goalLabel}
             </span>
           </p>
         </div>
       </div>
+
+      {errorMsg && (
+        <div
+          style={{
+            padding: '0.9rem 1.2rem',
+            marginBottom: '1.5rem',
+            borderRadius: '14px',
+            background: '#fee2e2',
+            color: '#b91c1c',
+            fontSize: '0.9rem',
+            fontWeight: 500,
+          }}
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      {!loading && !userId && (
+        <div
+          style={{
+            ...bentoCard,
+            marginBottom: '1.5rem',
+            textAlign: 'center',
+            padding: '2rem',
+          }}
+        >
+          <p style={{ margin: 0, color: md3.textMuted, fontSize: '1rem' }}>
+            Сессия не найдена. Войди в аккаунт, чтобы увидеть свои данные.
+          </p>
+        </div>
+      )}
 
       {/* BENTO GRID */}
       <div className="embody-bento-grid">
@@ -227,9 +368,8 @@ export default function DashboardPage() {
               <h3 style={{ margin: '0 0 0.5rem 0', color: md3.textMain, fontSize: '1.4rem', fontWeight: 700 }}>
                 🎯 Дневной калораж
               </h3>
-              <p style={{ margin: 0, color: md3.textMuted, fontSize: '0.95rem', maxWidth: '280px' }}>
-                Отслеживай потребление, чтобы достичь цели{' '}
-                <strong>{profile?.target_goal === 'loss' ? 'похудения' : 'набора'}</strong>.
+              <p style={{ margin: 0, color: md3.textMuted, fontSize: '0.95rem', maxWidth: '300px' }}>
+                Отслеживай потребление, чтобы достичь цели <strong>{goalActionText}</strong> (норма: {calorieTarget} ккал).
               </p>
 
               <div style={{ marginTop: '1.5rem', display: 'flex', gap: '1.5rem', flexWrap: 'wrap' }}>
@@ -243,8 +383,7 @@ export default function DashboardPage() {
                 <div>
                   <div style={{ fontSize: '0.85rem', color: md3.textMuted, marginBottom: '0.2rem' }}>Осталось</div>
                   <div style={{ fontSize: '1.6rem', fontWeight: 'bold', color: md3.primary }}>
-                    {Math.max(0, calorieTarget - consumedCalories)}{' '}
-                    <span style={{ fontSize: '0.95rem', color: md3.textMuted }}>ккал</span>
+                    {remainingCalories} <span style={{ fontSize: '0.95rem', color: md3.textMuted }}>ккал</span>
                   </div>
                 </div>
               </div>
@@ -304,7 +443,10 @@ export default function DashboardPage() {
                 width: '160px',
                 height: '160px',
                 borderRadius: '50%',
-                background: `conic-gradient(${md3.primary} ${animatedLeanMassPercent * 3.6}deg, #d97706 0deg)`,
+                background:
+                  bodyFat !== null
+                    ? `conic-gradient(${md3.primary} ${animatedLeanMassPercent * 3.6}deg, #d97706 0deg)`
+                    : md3.surfaceVariant,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -325,7 +467,7 @@ export default function DashboardPage() {
                 }}
               >
                 <span style={{ fontSize: '1.8rem', fontWeight: '800', color: md3.textMain }}>
-                  {latestMeasurement?.weight ?? '—'}
+                  {latestMeasurement?.weight != null ? Number(latestMeasurement.weight) : '—'}
                 </span>
                 <span style={{ fontSize: '0.85rem', color: md3.textMuted }}>кг</span>
               </div>
@@ -346,7 +488,9 @@ export default function DashboardPage() {
                   <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: md3.primary }} />
                   <span style={{ fontSize: '0.9rem', color: md3.textMuted }}>Сухая масса</span>
                 </div>
-                <strong style={{ color: md3.textMain }}>~{leanMassPercent}%</strong>
+                <strong style={{ color: md3.textMain }}>
+                  {leanMassPercent !== null ? `~${leanMassPercent}%` : '—'}
+                </strong>
               </div>
               <div
                 style={{
@@ -362,7 +506,9 @@ export default function DashboardPage() {
                   <div style={{ width: '10px', height: '10px', borderRadius: '50%', background: '#d97706' }} />
                   <span style={{ fontSize: '0.9rem', color: md3.textMuted }}>Жир</span>
                 </div>
-                <strong style={{ color: md3.textMain }}>~{bodyFat}%</strong>
+                <strong style={{ color: md3.textMain }}>
+                  {bodyFat !== null ? `~${bodyFat}%` : '—'}
+                </strong>
               </div>
             </div>
           </div>
@@ -383,7 +529,7 @@ export default function DashboardPage() {
               <div style={{ width: '100%', height: '12px', background: md3.surfaceVariant, borderRadius: '6px', overflow: 'hidden' }}>
                 <div
                   style={{
-                    width: `${Math.min(100, (consumedProteins / 120) * 100)}%`,
+                    width: `${clamp((consumedProteins / 120) * 100, 0, 100)}%`,
                     height: '100%',
                     background: md3.primary,
                     borderRadius: '6px',
@@ -400,7 +546,7 @@ export default function DashboardPage() {
               <div style={{ width: '100%', height: '12px', background: md3.surfaceVariant, borderRadius: '6px', overflow: 'hidden' }}>
                 <div
                   style={{
-                    width: `${Math.min(100, (consumedFats / 70) * 100)}%`,
+                    width: `${clamp((consumedFats / 70) * 100, 0, 100)}%`,
                     height: '100%',
                     background: '#d97706',
                     borderRadius: '6px',
@@ -417,7 +563,7 @@ export default function DashboardPage() {
               <div style={{ width: '100%', height: '12px', background: md3.surfaceVariant, borderRadius: '6px', overflow: 'hidden' }}>
                 <div
                   style={{
-                    width: `${Math.min(100, (consumedCarbs / 250) * 100)}%`,
+                    width: `${clamp((consumedCarbs / 250) * 100, 0, 100)}%`,
                     height: '100%',
                     background: '#4d7c0f',
                     borderRadius: '6px',
@@ -435,7 +581,7 @@ export default function DashboardPage() {
               💧 Водный баланс
             </h4>
             <p style={{ margin: 0, fontSize: '0.9rem', color: md3.textMuted }}>
-              Выпито {waterLiters} л из {waterGoalLiters} л ({waterConsumedMl} из {WATER_GOAL_ML} мл)
+              Выпито {waterLiters} л из {waterGoalLiters} л ({safeWaterConsumed} из {waterGoalMl} мл)
             </p>
           </div>
 
@@ -474,7 +620,9 @@ export default function DashboardPage() {
 
           <div style={{ background: md3.bg, textAlign: 'center', padding: '2.5rem 1.2rem', borderRadius: '16px' }}>
             <p style={{ color: md3.textMuted, fontSize: '0.95rem', margin: 0 }}>
-              История замеров пока недоступна (в разработке)
+              {latestMeasurement
+                ? `Последний замер зафиксирован ${latestMeasurement.recorded_at} (подробная история в разработке)`
+                : 'История замеров пока недоступна (в разработке)'}
             </p>
           </div>
         </div>

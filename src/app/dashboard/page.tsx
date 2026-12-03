@@ -11,6 +11,13 @@ interface UserProfile {
   daily_water_target_ml: number | null;
 }
 
+interface MeasurementRow {
+  weight: number | string | null;
+  body_fat_percentage: number | string | null;
+  lean_mass_kg: number | string | null;
+  recorded_at: string;
+}
+
 interface LatestMeasurement {
   weight: number | null;
   body_fat_percentage: number | null;
@@ -23,6 +30,12 @@ const DEFAULT_CALORIE_TARGET = 2000;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
+}
+
+function toFiniteNumber(value: number | string | null | undefined): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
 }
 
 function getTodayUtcRange() {
@@ -133,7 +146,7 @@ export default function DashboardPage() {
           .select('weight, body_fat_percentage, lean_mass_kg, recorded_at')
           .eq('user_id', uid)
           .order('recorded_at', { ascending: false })
-          .limit(1),
+          .limit(10),
       ]);
 
       if (userRes.error) throw new Error(`Профиль: ${userRes.error.message}`);
@@ -158,8 +171,26 @@ export default function DashboardPage() {
       const totalWater = waterLogs.reduce((sum, item) => sum + Math.max(0, Number(item.amount_ml) || 0), 0);
       setWaterConsumedMl(Math.round(totalWater));
 
-      const measurements = measRes.data ?? [];
-      setLatestMeasurement(measurements.length > 0 ? measurements[0] : null);
+      const rows: MeasurementRow[] = measRes.data ?? [];
+      if (rows.length === 0) {
+        setLatestMeasurement(null);
+      } else {
+        const newest = rows[0];
+        const newestWeight = toFiniteNumber(newest.weight);
+        const newestFat = toFiniteNumber(newest.body_fat_percentage);
+        const newestLean = toFiniteNumber(newest.lean_mass_kg);
+
+        const fallbackFatRow = rows.find((r) => toFiniteNumber(r.body_fat_percentage) !== null);
+        const fallbackLeanRow = rows.find((r) => toFiniteNumber(r.lean_mass_kg) !== null);
+        const fallbackWeightRow = rows.find((r) => toFiniteNumber(r.weight) !== null);
+
+        setLatestMeasurement({
+          weight: newestWeight ?? toFiniteNumber(fallbackWeightRow?.weight),
+          body_fat_percentage: newestFat ?? toFiniteNumber(fallbackFatRow?.body_fat_percentage),
+          lean_mass_kg: newestLean ?? toFiniteNumber(fallbackLeanRow?.lean_mass_kg),
+          recorded_at: newest.recorded_at,
+        });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Не удалось загрузить данные дашборда';
       setErrorMsg(message);
@@ -190,13 +221,50 @@ export default function DashboardPage() {
   const caloriePercent = clamp(Math.round((consumedCalories / calorieTarget) * 100), 0, 100);
   const remainingCalories = Math.max(0, calorieTarget - consumedCalories);
 
-  const hasBodyFat =
+  const weightKg =
+    latestMeasurement?.weight !== null &&
+    latestMeasurement?.weight !== undefined &&
+    Number.isFinite(Number(latestMeasurement.weight)) &&
+    Number(latestMeasurement.weight) > 0
+      ? Number(latestMeasurement.weight)
+      : null;
+
+  const dbBodyFat =
     latestMeasurement?.body_fat_percentage !== null &&
     latestMeasurement?.body_fat_percentage !== undefined &&
-    Number.isFinite(Number(latestMeasurement.body_fat_percentage));
+    Number.isFinite(Number(latestMeasurement.body_fat_percentage))
+      ? clamp(Number(latestMeasurement.body_fat_percentage), 0, 100)
+      : null;
 
-  const bodyFat = hasBodyFat ? clamp(Number(latestMeasurement!.body_fat_percentage), 0, 100) : null;
-  const leanMassPercent = bodyFat !== null ? clamp(Math.round((100 - bodyFat) * 10) / 10, 0, 100) : null;
+  const dbLeanMassKg =
+    latestMeasurement?.lean_mass_kg !== null &&
+    latestMeasurement?.lean_mass_kg !== undefined &&
+    Number.isFinite(Number(latestMeasurement.lean_mass_kg))
+      ? Math.max(0, Number(latestMeasurement.lean_mass_kg))
+      : null;
+
+  const leanMassKg =
+    dbLeanMassKg !== null
+      ? Number(dbLeanMassKg.toFixed(1))
+      : dbBodyFat !== null && weightKg !== null
+        ? Number((weightKg * (1 - dbBodyFat / 100)).toFixed(1))
+        : null;
+
+  const bodyFatPercent =
+    dbBodyFat !== null
+      ? Number(dbBodyFat.toFixed(1))
+      : leanMassKg !== null && weightKg !== null
+        ? clamp(Math.round(((weightKg - leanMassKg) / weightKg) * 1000) / 10, 0, 100)
+        : null;
+
+  const leanMassPercent =
+    leanMassKg !== null && weightKg !== null
+      ? clamp(Math.round((leanMassKg / weightKg) * 1000) / 10, 0, 100)
+      : bodyFatPercent !== null
+        ? clamp(Math.round((100 - bodyFatPercent) * 10) / 10, 0, 100)
+        : null;
+
+  const hasCompositionData = leanMassKg !== null || bodyFatPercent !== null;
 
   const rawWaterGoal = Number(profile?.daily_water_target_ml);
   const waterGoalMl =
@@ -409,10 +477,9 @@ export default function DashboardPage() {
                 width: '160px',
                 height: '160px',
                 borderRadius: '50%',
-                background:
-                  bodyFat !== null
-                    ? `conic-gradient(${md3.primary} ${animatedLeanMassPercent * 3.6}deg, #d97706 0deg)`
-                    : md3.surfaceVariant,
+                background: hasCompositionData
+                  ? `conic-gradient(${md3.primary} ${animatedLeanMassPercent * 3.6}deg, #d97706 0deg)`
+                  : md3.surfaceVariant,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -433,7 +500,7 @@ export default function DashboardPage() {
                 }}
               >
                 <span style={{ fontSize: '1.8rem', fontWeight: '800', color: md3.textMain }}>
-                  {latestMeasurement?.weight != null ? Number(latestMeasurement.weight) : '—'}
+                  {weightKg !== null ? weightKg : '—'}
                 </span>
                 <span style={{ fontSize: '0.85rem', color: md3.textMuted }}>кг</span>
               </div>
@@ -455,7 +522,9 @@ export default function DashboardPage() {
                   <span style={{ fontSize: '0.9rem', color: md3.textMuted }}>Сухая масса</span>
                 </div>
                 <strong style={{ color: md3.textMain }}>
-                  {leanMassPercent !== null ? `~${leanMassPercent}%` : '—'}
+                  {leanMassKg !== null
+                    ? `${leanMassKg} кг${leanMassPercent !== null ? ` (${leanMassPercent}%)` : ''}`
+                    : '—'}
                 </strong>
               </div>
               <div
@@ -473,7 +542,7 @@ export default function DashboardPage() {
                   <span style={{ fontSize: '0.9rem', color: md3.textMuted }}>Жир</span>
                 </div>
                 <strong style={{ color: md3.textMain }}>
-                  {bodyFat !== null ? `~${bodyFat}%` : '—'}
+                  {bodyFatPercent !== null ? `${bodyFatPercent}%` : '—'}
                 </strong>
               </div>
             </div>

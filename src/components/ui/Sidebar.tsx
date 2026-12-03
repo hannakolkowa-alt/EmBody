@@ -90,9 +90,7 @@ export default function Sidebar() {
         </nav>
 
         {/* Нижняя часть сайдбара */}
-        <div style={{ fontSize: '0.78rem', color: md3.textMuted, paddingLeft: '0.5rem' }}>
-          Material Design 3 • 2026
-        </div>
+       
       </aside>
 
       {/* Мобильная нижняя навигация */}

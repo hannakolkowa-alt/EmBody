@@ -36,6 +36,18 @@ const ACTIVITY_TYPES = [
 const WORKOUT_CATEGORIES = ['Все', 'Мои тренировки', 'Сохраненные', 'Силовые', 'Кардио', 'Пилатес', 'Йога'];
 const DEFAULT_BURN_TARGET = 500;
 
+function getBurnTargetStorageKey(uid: string) {
+  return `embody_burn_target_${uid}`;
+}
+
+function normalizeBurnTarget(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 50 || num > 10000) {
+    return DEFAULT_BURN_TARGET;
+  }
+  return Math.round(num);
+}
+
 function getTodayUtcRange() {
   const now = new Date();
   const year = now.getUTCFullYear();
@@ -95,6 +107,7 @@ export default function WorkoutsPage() {
 
   const [calorieBurnTarget, setCalorieBurnTarget] = useState<number>(DEFAULT_BURN_TARGET);
   const [customTargetInput, setCustomTargetInput] = useState<string>(String(DEFAULT_BURN_TARGET));
+  const [savingTarget, setSavingTarget] = useState<boolean>(false);
 
   const [workoutLogs, setWorkoutLogs] = useState<WorkoutLog[]>([]);
   const [selectedActivity, setSelectedActivity] = useState(ACTIVITY_TYPES[0].label);
@@ -124,6 +137,53 @@ export default function WorkoutsPage() {
     setStatusMsg('');
     setErrorMsg('');
   }, []);
+
+  const loadBurnTarget = useCallback(async (uid: string) => {
+    const storageKey = getBurnTargetStorageKey(uid);
+    const localRaw = localStorage.getItem(storageKey);
+    const localTarget = localRaw ? normalizeBurnTarget(localRaw) : DEFAULT_BURN_TARGET;
+
+    setCalorieBurnTarget(localTarget);
+    setCustomTargetInput(String(localTarget));
+
+    const { data, error } = await supabase
+      .from('users')
+      .select('daily_burn_target_kcal')
+      .eq('id', uid)
+      .maybeSingle();
+
+    if (!error && data?.daily_burn_target_kcal != null) {
+      const dbTarget = normalizeBurnTarget(data.daily_burn_target_kcal);
+      setCalorieBurnTarget(dbTarget);
+      setCustomTargetInput(String(dbTarget));
+      localStorage.setItem(storageKey, String(dbTarget));
+    }
+  }, []);
+
+  const persistBurnTarget = useCallback(
+    async (rawValue: string | number) => {
+      const nextTarget = normalizeBurnTarget(rawValue);
+      setCalorieBurnTarget(nextTarget);
+      setCustomTargetInput(String(nextTarget));
+
+      if (!userId) return;
+
+      localStorage.setItem(getBurnTargetStorageKey(userId), String(nextTarget));
+      setSavingTarget(true);
+
+      const { error } = await supabase
+        .from('users')
+        .update({ daily_burn_target_kcal: nextTarget })
+        .eq('id', userId);
+
+      setSavingTarget(false);
+
+      if (error && !error.message.includes('daily_burn_target_kcal')) {
+        setErrorMsg(`Ошибка сохранения цели калорий: ${error.message}`);
+      }
+    },
+    [userId]
+  );
 
   const loadTodayLogs = useCallback(async (uid: string) => {
     const { startIso, endIso } = getTodayUtcRange();
@@ -171,12 +231,13 @@ export default function WorkoutsPage() {
 
     if (savedId) {
       setUserId(savedId);
+      loadBurnTarget(savedId);
       loadTodayLogs(savedId);
       loadWorkouts(savedId);
     } else {
       setUserId(null);
     }
-  }, [loadTodayLogs, loadWorkouts, resetWorkoutsState]);
+  }, [loadBurnTarget, loadTodayLogs, loadWorkouts, resetWorkoutsState]);
 
   const currentKcalBurn = () => {
     const act = ACTIVITY_TYPES.find((a) => a.label === selectedActivity) || ACTIVITY_TYPES[0];
@@ -295,7 +356,7 @@ export default function WorkoutsPage() {
     }
   };
 
-  const safeBurnTarget = Math.max(50, Number(calorieBurnTarget) || DEFAULT_BURN_TARGET);
+  const safeBurnTarget = normalizeBurnTarget(calorieBurnTarget);
   const totalCaloriesBurned = workoutLogs.reduce((sum, item) => sum + (Number(item.calories_burned) || 0), 0);
   const burnPercent = Math.min(100, Math.max(0, Math.round((totalCaloriesBurned / safeBurnTarget) * 100)));
   const animatedBurnPercent = useAnimatedNumber(burnPercent, 700);
@@ -483,12 +544,26 @@ export default function WorkoutsPage() {
                   min={50}
                   max={10000}
                   value={customTargetInput}
-                  onChange={(e) => setCustomTargetInput(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomTargetInput(val);
+                    const parsed = Number(val);
+                    if (Number.isFinite(parsed) && parsed >= 50 && parsed <= 10000) {
+                      setCalorieBurnTarget(Math.round(parsed));
+                      if (userId) {
+                        localStorage.setItem(getBurnTargetStorageKey(userId), String(Math.round(parsed)));
+                      }
+                    }
+                  }}
                   onBlur={() => {
-                    const parsed = Number(customTargetInput);
-                    const nextTarget = Number.isFinite(parsed) && parsed >= 50 ? Math.round(parsed) : DEFAULT_BURN_TARGET;
-                    setCalorieBurnTarget(nextTarget);
-                    setCustomTargetInput(String(nextTarget));
+                    void persistBurnTarget(customTargetInput);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void persistBurnTarget(customTargetInput);
+                      e.currentTarget.blur();
+                    }
                   }}
                   style={{
                     width: '68px',
@@ -502,7 +577,9 @@ export default function WorkoutsPage() {
                     fontSize: '0.95rem',
                   }}
                 />
-                <span style={{ fontSize: '0.8rem', color: md3.textMuted, fontWeight: 500 }}>ккал</span>
+                <span style={{ fontSize: '0.8rem', color: md3.textMuted, fontWeight: 500 }}>
+                  {savingTarget ? 'ккал ✓...' : 'ккал'}
+                </span>
               </div>
             </div>
 

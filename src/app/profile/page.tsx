@@ -2,14 +2,14 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
-import { md3 } from '@/components/ui/MD3Theme';
+import { useAppTheme, type ThemeMode } from '@/components/ui/ThemeContext';
 
 interface UserProfile {
   first_name: string;
   last_name: string;
   gender: string;
   height: number;
-  theme: string;
+  theme: ThemeMode;
 }
 
 interface LatestMeasurement {
@@ -40,7 +40,13 @@ const DEFAULT_MEASUREMENTS: LatestMeasurement = {
   hips_cm: 0,
 };
 
+function normalizeThemeMode(value: unknown): ThemeMode {
+  return value === 'dark' ? 'dark' : 'light';
+}
+
 export default function ProfilePage() {
+  const { md3, setTheme } = useAppTheme();
+
   const [userId, setUserId] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
   const [measurements, setMeasurements] = useState<LatestMeasurement>(DEFAULT_MEASUREMENTS);
@@ -78,13 +84,15 @@ export default function ProfilePage() {
       }
 
       if (userData) {
+        const loadedTheme = normalizeThemeMode(userData.theme);
         setProfile({
           first_name: userData.first_name || '',
           last_name: userData.last_name || '',
           gender: userData.gender || 'female',
           height: userData.height ? Number(userData.height) : 170,
-          theme: userData.theme || 'light',
+          theme: loadedTheme,
         });
+        void setTheme(loadedTheme, { syncDb: false });
       }
 
       const { data: measData, error: measErr } = await supabase
@@ -112,7 +120,7 @@ export default function ProfilePage() {
         });
       }
     },
-    [resetStateForSession]
+    [resetStateForSession, setTheme]
   );
 
   useEffect(() => {
@@ -166,6 +174,8 @@ export default function ProfilePage() {
       setLoading(false);
       return;
     }
+
+    await setTheme(profile.theme, { syncDb: false });
 
     const today = new Date().toISOString().split('T')[0];
     const { data: existingMeas, error: findErr } = await supabase
@@ -624,7 +634,11 @@ export default function ProfilePage() {
                 <label style={labelStyle}>Тема интерфейса</label>
                 <select
                   value={profile.theme}
-                  onChange={(e) => setProfile({ ...profile, theme: e.target.value })}
+                  onChange={(e) => {
+                    const nextTheme = normalizeThemeMode(e.target.value);
+                    setProfile({ ...profile, theme: nextTheme });
+                    void setTheme(nextTheme, { syncDb: true });
+                  }}
                   style={{ ...inputStyle, cursor: 'pointer' }}
                 >
                   <option value="light">☀️ Светлая</option>

@@ -9,7 +9,6 @@ interface UserProfile {
   last_name: string;
   gender: string;
   height: number;
-  theme: string;
 }
 
 interface LatestMeasurement {
@@ -27,7 +26,6 @@ const DEFAULT_PROFILE: UserProfile = {
   last_name: '',
   gender: 'female',
   height: 170,
-  theme: 'light',
 };
 
 const DEFAULT_MEASUREMENTS: LatestMeasurement = {
@@ -68,7 +66,7 @@ export default function ProfilePage() {
 
       const { data: userData, error: userErr } = await supabase
         .from('users')
-        .select('first_name, last_name, gender, height, theme')
+        .select('first_name, last_name, gender, height')
         .eq('id', uid)
         .maybeSingle();
 
@@ -83,7 +81,6 @@ export default function ProfilePage() {
           last_name: userData.last_name || '',
           gender: userData.gender || 'female',
           height: userData.height ? Number(userData.height) : 170,
-          theme: userData.theme || 'light',
         });
       }
 
@@ -157,7 +154,6 @@ export default function ProfilePage() {
         last_name: profile.last_name.trim(),
         gender: profile.gender,
         height: Number(profile.height),
-        theme: profile.theme,
       })
       .eq('id', userId);
 
@@ -619,18 +615,6 @@ export default function ProfilePage() {
               <h3 style={{ margin: '0 0 1.1rem 0', color: md3.textMain, fontSize: '1.1rem', fontWeight: 700 }}>
                 🛡️ Аккаунт
               </h3>
-
-              <div style={{ marginBottom: '1rem' }}>
-                <label style={labelStyle}>Тема интерфейса</label>
-                <select
-                  value={profile.theme}
-                  onChange={(e) => setProfile({ ...profile, theme: e.target.value })}
-                  style={{ ...inputStyle, cursor: 'pointer' }}
-                >
-                  <option value="light">☀️ Светлая</option>
-                  <option value="dark">🌙 Тёмная</option>
-                </select>
-              </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
                 <button

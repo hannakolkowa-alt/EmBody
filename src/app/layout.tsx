@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Manrope } from "next/font/google";
 import "./globals.css";
+import { AppThemeProvider } from "@/components/ui/ThemeContext";
 
 const manrope = Manrope({
   variable: "--font-manrope",
@@ -20,19 +21,18 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    
     <html lang="ru" className={manrope.variable}>
-      <body 
-        style={{ 
-          margin: 0, 
-          background: '#f4f6f0',
+      <body
+        style={{
+          margin: 0,
+          background: "#f4f6f0",
           fontFamily: 'var(--font-manrope), "Helvetica Neue", Arial, sans-serif',
-          color: '#1e251e',
-          WebkitFontSmoothing: 'antialiased',
-          MozOsxFontSmoothing: 'grayscale'
+          color: "#1e251e",
+          WebkitFontSmoothing: "antialiased",
+          MozOsxFontSmoothing: "grayscale",
         }}
       >
-        {children}
+        <AppThemeProvider>{children}</AppThemeProvider>
       </body>
     </html>
   );

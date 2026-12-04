@@ -9,7 +9,7 @@ export async function GET(request: Request) {
   let externalProducts: any[] = [];
 
   try {
-    // 1. Ищем в ТВОЕЙ таблице products в Supabase
+    // 1. Ищем в нашей таблице products в Supabase
     let dbQuery = supabase.from('products').select('*');
     if (query) {
       dbQuery = dbQuery.ilike('title', `%${query}%`);
@@ -32,7 +32,7 @@ export async function GET(request: Request) {
       }));
     }
 
-    // 2. Ищем в Open Food Facts (если пользователь что-то ввел)
+    // 2. Ищем в Open Food Facts
     if (query) {
       const res = await fetch(
         `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(
@@ -58,7 +58,7 @@ export async function GET(request: Request) {
       }
     }
 
-    // Соединяем: СНАЧАЛА твоя база, ПОТОМ Open Food Facts
+    // Соединяем: СНАЧАЛА моя база, ПОТОМ Open Food Facts
     const combined = [...localProducts, ...externalProducts];
     return NextResponse.json({ products: combined });
   } catch (err) {
